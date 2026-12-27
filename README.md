@@ -62,6 +62,7 @@ AFTERLANE-Engine-Benchmark/
 ├── .gitignore
 ├── .github/workflows/
 │   ├── web-prototypes.yml   # Builds Three.js + Babylon.js & uploads artifacts
+│   ├── pages-deploy.yml     # Publishes Three.js (/threejs/) & Babylon.js (/babylonjs/) to Pages
 │   └── godot-build.yml      # Headless Godot 4 Android debug APK build workflow
 ├── docs/
 │   ├── BENCHMARK_PROTOCOL.md
@@ -76,9 +77,25 @@ AFTERLANE-Engine-Benchmark/
 
 ---
 
-## Quick Start (Phone-Friendly Commands)
+## Phase 2 — Published Web Benchmarks (GitHub Pages, No PC or Termux Required)
 
-### Three.js (Termux / Linux / CI)
+Once pushed to `main` and GitHub Pages is configured, open directly in **mobile Chrome** on your Redmi Note 7 Pro:
+
+- **Launcher:** `https://bgmarifgh.github.io/AFTERLANE-Engine-Benchmark/`
+- **Three.js (WebGL 2):** `https://bgmarifgh.github.io/AFTERLANE-Engine-Benchmark/threejs/`
+- **Babylon.js (WebGL 2):** `https://bgmarifgh.github.io/AFTERLANE-Engine-Benchmark/babylonjs/`
+
+### One-Time GitHub Pages Setup (Phone Browser)
+1. Open repository **Settings → Pages**.
+2. Under **Build and deployment → Source**, choose **GitHub Actions**.
+3. Push to `main` (or trigger **Actions → Deploy Web Benchmarks to GitHub Pages → Run workflow**).
+4. Wait for `deploy-pages` to finish before opening the links above. *(No generated `dist/` folder is ever committed.)*
+
+---
+
+## Optional Local Commands (If Ever Using a Terminal)
+
+### Three.js
 ```bash
 cd threejs
 npm ci
@@ -87,7 +104,7 @@ npm run build
 npm run preview -- --host 0.0.0.0 --port 4173
 ```
 
-### Babylon.js (Termux / Linux / CI)
+### Babylon.js
 ```bash
 cd babylonjs
 npm ci
@@ -97,6 +114,6 @@ npm run preview -- --host 0.0.0.0 --port 4174
 ```
 
 ### Godot 4
-Godot 4 requires the official `4.4.1-stable` editor/headless binary, matching export templates, JDK 17, and Android SDK/NDK (`platforms;android-34`, `build-tools;34.0.0`, `ndk;23.2.8568313`). On a phone-only workflow, run the **GitHub Actions workflow** (`.github/workflows/godot-build.yml`) to compile the debug APK. See [`godot/README.md`](godot/README.md) and [`docs/ANDROID_TEST_GUIDE.md`](docs/ANDROID_TEST_GUIDE.md).
+Godot 4 requires the official `4.4.1-stable` editor/headless binary, matching export templates, JDK 17, and Android SDK/NDK (`platforms;android-34`, `build-tools;34.0.0`, `ndk;23.2.8568313`). On a phone-only workflow, run **Actions → Build Godot 4 Android Benchmark** (`.github/workflows/godot-build.yml`). See [`godot/README.md`](godot/README.md) and [`docs/ANDROID_TEST_GUIDE.md`](docs/ANDROID_TEST_GUIDE.md).
 
-> **Note:** GitHub Actions is used **solely for automated builds** — never as a persistent multiplayer game server.
+> **Note:** GitHub Actions is used **solely for automated builds and Pages deployment** — never as a persistent multiplayer game server.

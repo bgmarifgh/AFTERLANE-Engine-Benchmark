@@ -10,7 +10,7 @@ import {
   WALL_THICKNESS,
   WorldLayout
 } from "./worldLayout";
-import { FrameMetrics, downloadJson } from "./metrics";
+import { BenchPhase, FrameMetrics, downloadJson } from "./metrics";
 import { HudInputController } from "./input";
 
 const CYCLE_DURATION = 120;
@@ -66,6 +66,25 @@ function boot(): void {
     showFatalError(hudRoot, "WebGL 2 is not available on this browser/device. Benchmark aborted.");
     return;
   }
+
+  let contextLostCount = 0;
+  let contextLostBanner: HTMLDivElement | null = null;
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    contextLostCount++;
+    if (!contextLostBanner) {
+      contextLostBanner = document.createElement("div");
+      contextLostBanner.className = "error-banner";
+      contextLostBanner.textContent = "WebGL 2 context lost on this device. Record this event in BENCHMARK_PROTOCOL.md.";
+      hudRoot.appendChild(contextLostBanner);
+    }
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    if (contextLostBanner) {
+      contextLostBanner.remove();
+      contextLostBanner = null;
+    }
+  });
 
   const renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false });
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -298,7 +317,21 @@ function boot(): void {
         renderer: "webgl2",
         webgl_version: gl.getParameter(gl.VERSION),
         user_agent: navigator.userAgent,
+        benchmark_config: {
+          seed: 133742,
+          ground_m: 256,
+          trees: 500,
+          rocks: 100,
+          buildings: 1,
+          targets: 50,
+          shadow_map_size: 1024,
+          cycle_duration_sec: CYCLE_DURATION,
+          dpr_cap: 1.5
+        },
+        viewport_css: [window.innerWidth, window.innerHeight],
         canvas_px: [canvas.width, canvas.height],
+        screen_orientation: window.innerWidth >= window.innerHeight ? "landscape" : "portrait",
+        fullscreen: Boolean(document.fullscreenElement),
         device_pixel_ratio_applied: dpr,
         load_time_ms: loadTimeMs,
         js_heap_mib: metrics.getJsHeapMiB(),
@@ -307,7 +340,9 @@ function boot(): void {
         triangles: renderer.info.render.triangles,
         shadows_enabled: shadowsEnabled,
         targets_collected: collected,
+        context_lost_count: contextLostCount,
         benchmark_phase: metrics.phase,
+        recording_duration_sec: metrics.elapsedSec,
         stats: metrics.getExportStats(),
         timestamp_iso: new Date().toISOString()
       };
@@ -346,6 +381,11 @@ function boot(): void {
 
   let lastTs = performance.now();
   let hudTimer = 0;
+  let lastPhase: BenchPhase = "idle";
+  const fmtTimer = (sec: number) => {
+    const s = Math.max(0, Math.ceil(sec));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  };
   const focus = new THREE.Vector3();
   const desiredCam = new THREE.Vector3();
   const lookTarget = new THREE.Vector3();
@@ -406,12 +446,14 @@ function boot(): void {
     }
 
     metrics.pushFrame(dtMs);
-    if (metrics.phase === "recording" && metrics.elapsedSec < 0.1) {
-      hud.setBenchLabel("Rec..");
-      hud.setStatus("Recording frames (auto-finishes at 5m)");
-    } else if (metrics.phase === "done") {
-      hud.setBenchLabel("Done");
-      hud.setStatus("Run complete — tap JSON to download");
+    if (metrics.phase !== lastPhase) {
+      lastPhase = metrics.phase;
+      if (metrics.phase === "recording") {
+        hud.setStatus("Recording frames (auto-finishes at 5m)");
+      } else if (metrics.phase === "done") {
+        hud.setBenchLabel("Done");
+        hud.setStatus("Run complete — tap JSON to download");
+      }
     }
 
     hud.setPromptVisible(findNearestTarget() >= 0);
@@ -419,6 +461,11 @@ function boot(): void {
     hudTimer += dt;
     if (hudTimer >= 0.25) {
       hudTimer = 0;
+      if (metrics.phase === "warmup") {
+        hud.setBenchLabel(`W ${fmtTimer(120 - metrics.elapsedSec)}`);
+      } else if (metrics.phase === "recording") {
+        hud.setBenchLabel(`R ${fmtTimer(300 - metrics.elapsedSec)}`);
+      }
       const s = metrics.getRollingStats();
       const heap = metrics.getJsHeapMiB();
       const memStr = heap === null ? "N/A" : `${heap.toFixed(1)} MiB JS`;
@@ -428,7 +475,7 @@ function boot(): void {
           `Heap: ${memStr} · Res: ${canvas.width}×${canvas.height}\n` +
           `Draws: ${renderer.info.render.calls} · Tris: ${renderer.info.render.triangles}\n` +
           `Load: ${loadTimeMs.toFixed(0)} ms · Targets: ${collected} / 50\n` +
-          `Cycle: ${Math.floor(dayProgress * 100)}%`,
+          `Cycle: ${Math.floor(dayProgress * 100)}% · Lost: ${contextLostCount}`,
         dtMs
       );
     }

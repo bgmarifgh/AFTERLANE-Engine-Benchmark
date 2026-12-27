@@ -40,12 +40,21 @@ Target device: **Redmi Note 7 Pro (Snapdragon 675 / Adreno 612 / Android 10 / AR
 
 ## 2. Testing Three.js & Babylon.js WebGL 2 Prototypes
 
-### Option A — Download Built Artifacts from GitHub Actions
+### Option A — Open Directly via GitHub Pages (Recommended — Zero PC / Zero Termux)
+1. Enable **Settings → Pages → Build and deployment → Source: GitHub Actions** (one-time).
+2. After **Deploy Web Benchmarks to GitHub Pages** succeeds in the **Actions** tab, open in **Chrome for Android**:
+   - Launcher: `https://bgmarifgh.github.io/AFTERLANE-Engine-Benchmark/`
+   - Three.js: `https://bgmarifgh.github.io/AFTERLANE-Engine-Benchmark/threejs/`
+   - Babylon.js: `https://bgmarifgh.github.io/AFTERLANE-Engine-Benchmark/babylonjs/`
+3. Rotate your phone to **landscape** and tap **`FS`** (Fullscreen) to hide Chrome's address bar for consistent viewport dimensions.
+4. Tap **`2m Run`** to begin the `2-minute` warm-up (`W 1:59`) followed automatically by the `5-minute` frame recording (`R 4:59`), then tap **`JSON`** to download the measured report.
+
+### Option B — Download Built Artifacts from GitHub Actions
 1. Run **Build Web Prototypes** in the **Actions** tab.
 2. Download `threejs-dist` and/or `babylonjs-dist`.
 3. Extract locally and serve over HTTP (do **not** open `index.html` via `file://`, as ES modules require HTTP).
 
-### Option B — Run Locally in Termux (Phone-Only)
+### Option C — Run Locally in Termux (Optional)
 1. Install Termux (from F-Droid) and Node.js:
    ```bash
    pkg update && pkg install nodejs-lts git
@@ -58,7 +67,7 @@ Target device: **Redmi Note 7 Pro (Snapdragon 675 / Adreno 612 / Android 10 / AR
    ```
 3. Open `http://127.0.0.1:4173` in **Chrome for Android** (also test **fullscreen / Add to Home Screen** if desired, noting exact browser version).
 
-### Option C — Testing Inside an Actual Android WebView
+### Option D — Testing Inside an Actual Android WebView
 - Chrome browser results **do NOT guarantee identical WebView performance**. If you later evaluate wrapping a WebGL 2 engine inside an Android app, wrap the built `dist/` bundle in a minimal WebView shell (`WebSettings.javaScriptEnabled = true`, hardware acceleration ON) and rerun the exact same protocol separately, labeling runs as `WebView` vs `Chrome`.
 
 ### Checking WebGL 2 Support on the Phone

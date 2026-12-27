@@ -46,11 +46,19 @@ export class HudInputController {
     this.budgetFill = document.createElement("div");
     this.budgetFill.className = "budget-fill";
     track.appendChild(this.budgetFill);
+    const settingsEl = document.createElement("div");
+    settingsEl.className = "metrics-settings";
+    settingsEl.textContent = "Seed 133742 · 256m · 500T/100R/50I · DPR≤1.5 · 1024px shd";
     this.statusEl = document.createElement("div");
     this.statusEl.className = "metrics-note";
     this.statusEl.textContent = "Prototype only — not yet tested on physical Redmi Note 7 Pro";
-    this.metricsCard.append(title, this.metricsText, track, this.statusEl);
+    this.metricsCard.append(title, this.metricsText, track, settingsEl, this.statusEl);
     root.appendChild(this.metricsCard);
+
+    const rotateHint = document.createElement("div");
+    rotateHint.className = "rotate-hint";
+    rotateHint.textContent = "Rotate phone to landscape for consistent benchmark view";
+    root.appendChild(rotateHint);
 
     // Top-right controls
     const topBar = document.createElement("div");
@@ -59,8 +67,9 @@ export class HudInputController {
     const jsonBtn = this.makeBtn("JSON", cb.onExportJson);
     this.shadowBtn = this.makeBtn("Shd:ON", cb.onToggleShadows);
     this.cycleBtn = this.makeBtn("Sky:ON", cb.onToggleCycle);
+    const fsBtn = this.makeBtn("FS", () => this.toggleFullscreen());
     const hudBtn = this.makeBtn("HUD", () => this.metricsCard.classList.toggle("collapsed"));
-    topBar.append(this.benchBtn, jsonBtn, this.shadowBtn, this.cycleBtn, hudBtn);
+    topBar.append(this.benchBtn, jsonBtn, this.shadowBtn, this.cycleBtn, fsBtn, hudBtn);
     root.appendChild(topBar);
 
     this.promptEl = document.createElement("div");
@@ -110,6 +119,11 @@ export class HudInputController {
       if (e.code === "KeyP") cb.onToggleCycle();
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.code));
+
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+    canvas.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
+    window.addEventListener("gesturestart", (e) => e.preventDefault());
 
     canvas.addEventListener(
       "wheel",
@@ -200,6 +214,22 @@ export class HudInputController {
 
   setCycleLabel(enabled: boolean): void {
     this.cycleBtn.textContent = enabled ? "Sky:ON" : "Sky:OFF";
+  }
+
+  private async toggleFullscreen(): Promise<void> {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> };
+        if (orientation && typeof orientation.lock === "function") {
+          orientation.lock("landscape").catch(() => {});
+        }
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      this.setStatus("Fullscreen unavailable on this browser");
+    }
   }
 
   updateMetrics(text: string, frameMs: number): void {

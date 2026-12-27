@@ -77,16 +77,46 @@ Perform **3 full repeat runs** for each engine on separate cool-down intervals:
 
 ---
 
-## 6. Empty Results Recording Table (Fill ONLY With Real Measurements)
+## 6. Locked Benchmark Configuration (Verify Before Recording)
 
-| Engine | Run | Avg FPS | 1% Low | P50 ms | P95 ms | P99 ms | Cold Start | Steady / Peak RAM | Build Size | Bat. Δ (20m) | End Temp | Stutters | Crashes |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Godot 4 (`gl_compatibility`) | 1 | — | — | — | — | — | — | — | — | — | — | — | — |
-| Godot 4 (`gl_compatibility`) | 2 | — | — | — | — | — | — | — | — | — | — | — | — |
-| Godot 4 (`gl_compatibility`) | 3 | — | — | — | — | — | — | — | — | — | — | — | — |
-| Three.js (WebGL 2) | 1 | — | — | — | — | — | — | — | — | — | — | — | — |
-| Three.js (WebGL 2) | 2 | — | — | — | — | — | — | — | — | — | — | — | — |
-| Three.js (WebGL 2) | 3 | — | — | — | — | — | — | — | — | — | — | — | — |
-| Babylon.js (WebGL 2) | 1 | — | — | — | — | — | — | — | — | — | — | — | — |
-| Babylon.js (WebGL 2) | 2 | — | — | — | — | — | — | — | — | — | — | — | — |
-| Babylon.js (WebGL 2) | 3 | — | — | — | — | — | — | — | — | — | — | — | — |
+| Parameter | Locked Value |
+|---|---|
+| Deterministic Seed | `133742` (Mulberry32, verified bit-exact TS ↔ GDScript) |
+| Ground | `256 m × 256 m` flat plane (`[-128, +128]`) |
+| Trees / Rocks / Building / Targets | `500` trees · `100` rocks · `1` abandoned building · `50` interaction targets |
+| Instancing | Godot `MultiMeshInstance3D` · Three.js `InstancedMesh` · Babylon.js Thin Instances |
+| Shadow Map | `1` directional shadow-casting light, `1024 × 1024` (toggleable ON/OFF) |
+| Day/Night Cycle | `120 s` full cycle, starting at `0.30` |
+| Web Pixel Ratio Cap | `min(window.devicePixelRatio || 1, 1.5)` (exact `canvas_px` exported in JSON) |
+| Warm-Up / Record Timer | `2 min` warm-up (excluded) → `5 min` auto-record (or manual `20 min` soak) |
+| Published Web URLs | `/AFTERLANE-Engine-Benchmark/threejs/` and `/AFTERLANE-Engine-Benchmark/babylonjs/` |
+
+---
+
+## 7. Known Differences: Native Godot 4 vs. Browser WebGL 2
+
+Keep these structural differences in mind when interpreting results:
+
+1. **Runtime & Compositor Overhead:** Browser WebGL 2 runs inside Chrome's sandboxed GPU process and compositor (tab memory, JS engine, DOM overlay), whereas Godot 4 runs natively with direct OpenGL ES 3.0 (`gl_compatibility`) access.
+2. **Garbage Collection & Frame Spikes:** JavaScript engines can introduce occasional GC micro-stutters; Godot GDScript uses reference counting without stop-the-world GC pauses.
+3. **Memory Visibility:** Godot reports exact static allocator usage (`MEMORY_STATIC` / `MEMORY_STATIC_MAX`). Browsers only optionally expose non-standard `performance.memory` (JS heap only — **excludes GPU VRAM/textures/shaders**), so record `N/A` if unavailable.
+4. **Resolution Scaling:** Web builds cap DPR at `1.5×` for fill-rate parity; Godot uses native viewport resolution unless scaled. Always compare exported `canvas_px` / viewport dimensions side by side.
+5. **Driver & Context Loss:** Mobile WebGL 2 can trigger `webglcontextlost` under memory or thermal pressure; both web prototypes track `context_lost_count` explicitly.
+6. **Chrome vs. Android WebView:** Results from **Chrome for Android** must **NOT** be assumed identical to an embedded Android `WebView` wrapper. Test WebView separately if wrapper delivery is considered.
+7. **Deployment & Assets:** Native APKs bundle runtime + engine assets (larger install, offline boot); web builds stream JS + shaders over HTTP (tiny initial payload, requires network or browser cache).
+
+---
+
+## 8. Empty Results Recording Table (Fill ONLY With Real Measurements)
+
+| Engine / Runtime | Run | Device & OS | Browser / APK Ver. | FS / Orient. | Duration | Avg FPS | 1% Low | P50 ms | P95 ms | P99 ms | Mem (if avail.) | Temp (0→End °C) | Context Lost / Crashes | Notes |
+|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Godot 4 (`gl_compatibility`) | 1 | Redmi Note 7 Pro / Android 10 | APK `____` | FS / Land | — | — | — | — | — | — | — | — | — | — |
+| Godot 4 (`gl_compatibility`) | 2 | Redmi Note 7 Pro / Android 10 | APK `____` | FS / Land | — | — | — | — | — | — | — | — | — | — |
+| Godot 4 (`gl_compatibility`) | 3 | Redmi Note 7 Pro / Android 10 | APK `____` | FS / Land | — | — | — | — | — | — | — | — | — | — |
+| Three.js (WebGL 2) | 1 | Redmi Note 7 Pro / Android 10 | Chrome `____` | `___` / Land | — | — | — | — | — | — | — | — | — | — |
+| Three.js (WebGL 2) | 2 | Redmi Note 7 Pro / Android 10 | Chrome `____` | `___` / Land | — | — | — | — | — | — | — | — | — | — |
+| Three.js (WebGL 2) | 3 | Redmi Note 7 Pro / Android 10 | Chrome `____` | `___` / Land | — | — | — | — | — | — | — | — | — | — |
+| Babylon.js (WebGL 2) | 1 | Redmi Note 7 Pro / Android 10 | Chrome `____` | `___` / Land | — | — | — | — | — | — | — | — | — | — |
+| Babylon.js (WebGL 2) | 2 | Redmi Note 7 Pro / Android 10 | Chrome `____` | `___` / Land | — | — | — | — | — | — | — | — | — | — |
+| Babylon.js (WebGL 2) | 3 | Redmi Note 7 Pro / Android 10 | Chrome `____` | `___` / Land | — | — | — | — | — | — | — | — | — | — |
