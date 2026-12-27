@@ -1,15 +1,15 @@
 ; Engine configuration file.
-; AFTERLANE — v0.7.0-e3 Environment Phase E3: Abandoned Town + Drivable Car (Godot 4.4.1, GL Compatibility)
+; AFTERLANE — v0.7.1-e3 Environment Phase E3 Correction: Town + Car Visibility + Minimap (Godot 4.4.1, GL Compatibility)
 ; Target: Redmi Note 7 Pro (Snapdragon 675 / Adreno 612 / Android 10 / ARM64)
-; NOTE: Single 256m active sector (0,0) of 2km x 2km target; E3 physical-device validation pending.
+; NOTE: Single 256m active sector (0,0) of 2km x 2km target; E3.1 physical-device validation pending.
 
 config_version=5
 
 [application]
 
 config/name="AFTERLANE"
-config/description="AFTERLANE v0.7.0-e3 — Abandoned rural town (Millbrook Crossing) with 3 enterable buildings, drivable 4-wheel passenger car, chase/cabin cameras, and Android multi-touch driving controls."
-config/version="0.7.0-e3"
+config/description="AFTERLANE v0.7.1-e3 — Millbrook Crossing abandoned town & drivable car visible from spawn, functional circular survival minimap from real WorldLayout data, and dev diagnostics."
+config/version="0.7.1-e3"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"

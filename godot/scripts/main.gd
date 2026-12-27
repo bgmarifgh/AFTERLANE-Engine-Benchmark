@@ -12,9 +12,9 @@ const BASE_FOV: float = 64.0
 const SPRINT_FOV: float = 68.0
 
 const INTRO_DURATION: float = 2.8
-const INTRO_START_YAW: float = PI - 0.58
-const INTRO_START_PITCH: float = 0.14
-const INTRO_START_DIST: float = 3.45
+const INTRO_START_YAW: float = -1.62
+const INTRO_START_PITCH: float = 0.16
+const INTRO_START_DIST: float = 4.6
 
 const QUALITY_PRESETS: Array[Dictionary] = [
 	{
@@ -128,8 +128,8 @@ var _campfire_light: OmniLight3D
 
 var _quality_idx: int = 1 # Default: Balanced
 var _is_first_person: bool = false
-var _yaw: float = -0.34 # Looks north-east across clearing, campfire, shelter, road & hills
-var _pitch: float = deg_to_rad(12.0)
+var _yaw: float = -1.35 # Looks east-southeast across campfire, road, drivable car & Millbrook Crossing
+var _pitch: float = deg_to_rad(10.0)
 var _cam_dist: float = 6.2
 var _cam_mouse_drag: bool = false
 var _head_bob_t: float = 0.0
@@ -148,6 +148,7 @@ var _sky_update_timer: float = 0.0
 var _boot_start_usec: int = 0
 var _first_frame_done: bool = false
 var _slow_tick_timer: float = 0.0
+var _minimap_tick_timer: float = 0.0
 var _lod_visible_trees: int = 0
 var _lod_visible_bushes: int = 0
 var _lod_visible_ferns: int = 0
@@ -885,6 +886,7 @@ func _build_hud() -> void:
 	_hud.toggle_headlights_pressed.connect(_toggle_headlights)
 	_hud.recover_vehicle_pressed.connect(_recover_vehicle)
 	add_child(_hud)
+	_hud.setup_minimap(_layout)
 
 func _rotate_camera(delta: Vector2) -> void:
 	_intro_active = false
@@ -1350,7 +1352,28 @@ func _build_scene_config() -> Dictionary:
 		"town": _town_info,
 		"in_vehicle": _in_vehicle,
 		"car_speed_kmh": _car.get_speed_kmh() if _car != null else 0.0,
-		"car_surface": _car.surface_type if _car != null else "none"
+		"car_surface": _car.surface_type if _car != null else "none",
+		"debug_diagnostics": _build_debug_diagnostics()
+	}
+
+func _build_debug_diagnostics() -> Dictionary:
+	var town_ok: bool = bool(_town_info.get("instantiated", false)) and int(_town_info.get("total_buildings", 0)) >= 5
+	var car_ok: bool = _car != null and _car.is_visual_ready()
+	var map_ok: bool = _hud != null and _hud.minimap != null and _hud.minimap.is_initialized
+	return {
+		"active_scene": get_tree().current_scene.scene_file_path if get_tree().current_scene != null else "res://scenes/main.tscn",
+		"town_instantiated": town_ok,
+		"town_buildings": int(_town_info.get("total_buildings", 0)),
+		"town_meshes": int(_town_info.get("meshes_created", 0)),
+		"town_textures_loaded": int(_town_info.get("textures_loaded", 0)),
+		"vehicle_instantiated": car_ok,
+		"vehicle_meshes": _car.get_mesh_count() if _car != null else 0,
+		"vehicle_pos": [_car.position.x, _car.position.y, _car.position.z] if _car != null else [],
+		"player_pos": [_player.position.x, _player.position.y, _player.position.z],
+		"minimap_initialized": map_ok,
+		"minimap_markers": _hud.minimap.marker_count if map_ok else 0,
+		"minimap_discovered": _hud.minimap.discovered_count if map_ok else 0,
+		"minimap_draw_usec": _hud.minimap.last_draw_usec if map_ok else 0
 	}
 
 func _export_json() -> void:
@@ -1567,6 +1590,14 @@ func _process(raw_delta: float) -> void:
 		_campfire_flame.scale = Vector3(1.0, f, 1.0)
 		_campfire_light.light_energy = 2.2 + sin(t_now * 9.0) * 0.35
 
+	_minimap_tick_timer += raw_delta
+	if _minimap_tick_timer >= 0.05:
+		_minimap_tick_timer = 0.0
+		var map_yaw: float = _car.vehicle_yaw if (_in_vehicle and _car != null) else _yaw
+		var car_xz := Vector2(_car.position.x, _car.position.z) if _car != null else Vector2(WorldLayout.CAR_SPAWN_X, WorldLayout.CAR_SPAWN_Z)
+		var car_yaw_v: float = _car.vehicle_yaw if _car != null else WorldLayout.CAR_SPAWN_YAW
+		_hud.update_minimap(Vector2(_player.position.x, _player.position.z), map_yaw, car_xz, car_yaw_v, _in_vehicle, _survival.campfire_lit)
+
 	_slow_tick_timer += raw_delta
 	if _slow_tick_timer >= 0.25:
 		_slow_tick_timer = 0.0
@@ -1576,24 +1607,25 @@ func _process(raw_delta: float) -> void:
 			_hud.set_bench_label(_telemetry.phase_button_label())
 
 		var stats: Dictionary = _telemetry.compute_live_stats()
-		var im: Dictionary = _telemetry.get_idle_move_summary()
 		var p: Dictionary = QUALITY_PRESETS[_quality_idx]
 		var draws: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		var objs: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
-		var prims: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		var mem_mib: float = Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
 		var vram_mib: float = Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
 		var sh_txt: String = ("%dpx" % int(p["shadow_size"])) if bool(p["shadows"]) else "OFF"
 		var mode_str: String = ("CAR %.0fkm/h %s" % [car_kmh, "CAB" if _vehicle_cam_mode == 1 else "CHS"]) if _in_vehicle else ("%s %.1fm/s" % [_player_char.current_state_name(), _last_horiz_speed])
-		var text: String = "FPS: %.1f (1%% low: %.1f) · %.1f ms\nIdle: %.1f (o%.0f) · Move: %.1f (o%.0f)\nP50/95/99: %.1f / %.1f / %.1f ms\nMem: %.1f MiB · VRAM: %.1f MiB\nDraws: %d · Objs: %d · Prims: %d\nTrees: %d (L%d/%d/%d) · %s\nVeg: B%d F%d G%d · %s\n%s · Res %.0f%% · Shd %s · %s" % [
-			float(stats["avg_fps"]), float(stats["low_1pct_fps"]), frame_ms,
-			float(im["idle_fps"]), float(im["idle_avg_objs"]), float(im["move_fps"]), float(im["move_avg_objs"]),
+		var dbg: Dictionary = _build_debug_diagnostics()
+		var car_pt_s: String = ("(%.1f,%.1f,%.1f)" % [_car.position.x, _car.position.y, _car.position.z]) if _car != null else "NONE"
+		var text: String = "FPS: %.1f (1%%: %.1f) · %.1fms · %s\nP50/95/99: %.1f / %.1f / %.1f ms\nDraws:%d Objs:%d Mem:%.0fM VRAM:%.0fM\nTrees:%d (L%d/%d/%d) · %s · %s\nScene: %s\nTown:%s(%db/%dm) Car:%s %s\nPlr:(%.1f,%.1f,%.1f) Map:%s(%d/%.2fms)\n%s · Res%.0f%% · Shd:%s" % [
+			float(stats["avg_fps"]), float(stats["low_1pct_fps"]), frame_ms, ("CAR" if _in_vehicle else ("FP" if _is_first_person else "TP")),
 			float(stats["p50_ms"]), float(stats["p95_ms"]), float(stats["p99_ms"]),
-			mem_mib, vram_mib,
-			draws, objs, prims,
-			_lod_visible_trees, _lod0_tree_chunks, _lod1_tree_chunks, _lod2_tree_chunks, _current_zone,
-			_lod_visible_bushes, _lod_visible_ferns, _lod_visible_grass,
-			mode_str,
-			str(p["name"]), float(p["scale"]) * 100.0, sh_txt, ("CAR" if _in_vehicle else ("FP" if _is_first_person else "TP"))
+			draws, objs, mem_mib, vram_mib,
+			_lod_visible_trees, _lod0_tree_chunks, _lod1_tree_chunks, _lod2_tree_chunks, _current_zone, mode_str,
+			str(dbg["active_scene"]).get_file(),
+			"YES" if bool(dbg["town_instantiated"]) else "NO", int(dbg["town_buildings"]), int(dbg["town_meshes"]),
+			"YES" if bool(dbg["vehicle_instantiated"]) else "NO", car_pt_s,
+			_player.position.x, _player.position.y, _player.position.z,
+			"YES" if bool(dbg["minimap_initialized"]) else "NO", int(dbg["minimap_markers"]), float(dbg["minimap_draw_usec"]) / 1000.0,
+			str(p["name"]), float(p["scale"]) * 100.0, sh_txt
 		]
 		_hud.update_metrics(text, float(stats["avg_fps"]), frame_ms)

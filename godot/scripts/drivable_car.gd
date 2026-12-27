@@ -51,12 +51,24 @@ var _chassis_roll: float = 0.0
 var _chassis_y: float = 0.0
 var _susp_offsets: Array[float] = [0.0, 0.0, 0.0, 0.0]
 
+var _mesh_count: int = 0
+
 func _ready() -> void:
-	_build_visual_car()
-	_setup_audio()
+	if _chassis_pivot == null:
+		_build_visual_car()
+		_setup_audio()
+
+func is_visual_ready() -> bool:
+	return _chassis_pivot != null and _wheel_pivots.size() == 4 and _mesh_count > 0
+
+func get_mesh_count() -> int:
+	return _mesh_count
 
 func setup(world_layout: WorldLayout, spawn_x: float, spawn_z: float, spawn_yaw: float) -> void:
 	layout = world_layout
+	if _chassis_pivot == null:
+		_build_visual_car()
+		_setup_audio()
 	vehicle_yaw = spawn_yaw
 	var gy: float = WorldLayout.sample_height(spawn_x, spawn_z) + (0.04 if WorldLayout.is_on_paved_road(spawn_x, spawn_z) else 0.0)
 	position = Vector3(spawn_x, gy, spawn_z)
@@ -200,6 +212,7 @@ func _build_visual_car() -> void:
 		tire.material_override = tire_mat
 		tire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		spin_node.add_child(tire)
+		_mesh_count += 1
 
 		var rim := MeshInstance3D.new()
 		var rcm := CylinderMesh.new()
@@ -210,6 +223,7 @@ func _build_visual_car() -> void:
 		rim.material_override = chrome_mat
 		rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		spin_node.add_child(rim)
+		_mesh_count += 1
 
 		# Visible crossbar spoke so tire rotation reads cleanly while driving!
 		_add_box(spin_node, Vector3(0.0, 0.0, 0.0), Vector3(WHEEL_WIDTH + 0.04, 0.06, WHEEL_RADIUS * 1.05), trim_mat, false)
@@ -234,6 +248,7 @@ func _add_box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material, cast_s
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
+	_mesh_count += 1
 	return mi
 
 func _setup_audio() -> void:
@@ -276,14 +291,19 @@ func set_occupied(occupied: bool) -> void:
 
 func toggle_headlights(allow_spotlights: bool) -> bool:
 	headlights_on = not headlights_on
-	_headlight_lens_mat.emission_enabled = headlights_on
-	_headlight_l.visible = headlights_on and allow_spotlights
-	_headlight_r.visible = headlights_on and allow_spotlights
+	if _headlight_lens_mat != null:
+		_headlight_lens_mat.emission_enabled = headlights_on
+	if _headlight_l != null:
+		_headlight_l.visible = headlights_on and allow_spotlights
+	if _headlight_r != null:
+		_headlight_r.visible = headlights_on and allow_spotlights
 	return headlights_on
 
 func apply_quality_lights(allow_spotlights: bool) -> void:
-	_headlight_l.visible = headlights_on and allow_spotlights
-	_headlight_r.visible = headlights_on and allow_spotlights
+	if _headlight_l != null:
+		_headlight_l.visible = headlights_on and allow_spotlights
+	if _headlight_r != null:
+		_headlight_r.visible = headlights_on and allow_spotlights
 
 func get_driver_seat_world_transform() -> Transform3D:
 	return _chassis_pivot.global_transform * Transform3D(Basis.IDENTITY, DRIVER_SEAT_LOCAL)
@@ -427,6 +447,8 @@ func step_physics(delta: float, throttle: float, brake: float, reverse_in: float
 	_update_audio(throttle, reverse_in)
 
 func _update_suspension(dt: float, long_accel: float, lat_v: float, steer: float) -> void:
+	if _chassis_pivot == null or _wheel_pivots.size() < 4:
+		return
 	var wheel_local: Array[Vector2] = [
 		Vector2(-TRACK_HALF, -WHEELBASE_HALF), # FL
 		Vector2( TRACK_HALF, -WHEELBASE_HALF), # FR

@@ -1,0 +1,420 @@
+class_name Minimap
+extends Control
+
+## AFTERLANE E3 — Lightweight Circular Survival Minimap (GL Compatibility / ES 3.0)
+## Baked ONCE from actual WorldLayout terrain, roads, dirt trails & woodland density
+## into a 256x256 RGBA8 ImageTexture (~256 KB VRAM — zero second Camera3D!).
+## Renders crisp rotating circular map via 1 canvas shader quad + Control._draw() markers.
+
+const MAP_TEX_SIZE: int = 256
+const ZOOM_RADII: Array[float] = [34.0, 56.0, 88.0, 128.0] # Displayed world radius in meters
+const DEFAULT_ZOOM_IDX: int = 1
+const DISCOVERY_RADIUS: float = 16.0
+
+var is_initialized: bool = false
+var zoom_idx: int = DEFAULT_ZOOM_IDX
+var heading_up: bool = false # false = North-up, true = player/car heading-up
+var last_draw_usec: int = 0
+var marker_count: int = 0
+var discovered_count: int = 0
+
+var _layout: WorldLayout
+var _base_tex: ImageTexture
+var _map_rect: ColorRect
+var _map_mat: ShaderMaterial
+
+var _player_pos: Vector2 = WorldLayout.SPAWN_POS
+var _player_yaw: float = 0.0
+var _car_pos: Vector2 = Vector2(WorldLayout.CAR_SPAWN_X, WorldLayout.CAR_SPAWN_Z)
+var _car_yaw: float = WorldLayout.CAR_SPAWN_YAW
+var _in_vehicle: bool = false
+var _campfire_lit: bool = false
+
+var _locations: Array[Dictionary] = [] # {id, name, pos, kind, discovered}
+var _buildings: Array[Dictionary] = []
+
+const CIRCLE_MAP_SHADER: String = """
+shader_type canvas_item;
+uniform sampler2D map_tex : filter_linear, repeat_disable;
+uniform vec2 center_uv = vec2(0.5, 0.5);
+uniform float uv_radius = 0.25;
+uniform float rot_rad = 0.0;
+
+void fragment() {
+	vec2 d = UV - vec2(0.5, 0.5);
+	float r = length(d);
+	if (r > 0.495) {
+		discard;
+	}
+	float cs = cos(rot_rad);
+	float sn = sin(rot_rad);
+	vec2 rot_d = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
+	vec2 suv = center_uv + rot_d * (uv_radius * 2.0);
+	vec4 col = vec4(0.05, 0.07, 0.06, 1.0);
+	if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) {
+		col = texture(map_tex, suv);
+	}
+	// Subtle tactical radial vignette inside bezel
+	float vig = smoothstep(0.36, 0.495, r);
+	col.rgb = mix(col.rgb, col.rgb * 0.62, vig);
+	float rim_aa = 1.0 - smoothstep(0.482, 0.495, r);
+	COLOR = vec4(col.rgb, rim_aa * 0.96);
+}
+"""
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+func setup(world_layout: WorldLayout, size_px: float = 148.0) -> void:
+	_layout = world_layout
+	custom_minimum_size = Vector2(size_px, size_px)
+	size = Vector2(size_px, size_px)
+	_buildings = _layout.buildings_meta.duplicate(true)
+	_build_base_texture()
+	_build_map_quad()
+	_init_locations()
+	is_initialized = _base_tex != null
+	_update_shader_params()
+	queue_redraw()
+
+func _build_base_texture() -> void:
+	var img := Image.create(MAP_TEX_SIZE, MAP_TEX_SIZE, false, Image.FORMAT_RGBA8)
+	var world_size: float = WorldLayout.GROUND_SIZE
+	var half: float = WorldLayout.HALF_WORLD
+	var step: float = world_size / float(MAP_TEX_SIZE)
+
+	for py in range(MAP_TEX_SIZE):
+		var wz: float = -half + (float(py) + 0.5) * step
+		for px in range(MAP_TEX_SIZE):
+			var wx: float = -half + (float(px) + 0.5) * step
+
+			var h: float = WorldLayout.sample_height(wx, wz)
+			var hx: float = WorldLayout.sample_height(wx + 2.0, wz) - h
+			var hz: float = WorldLayout.sample_height(wx, wz + 2.0) - h
+			var shade: float = clampf(1.0 + (-hx * 0.55 - hz * 0.45) * 0.65, 0.72, 1.22)
+
+			var forest_d: float = WorldLayout.woodland_density(wx, wz)
+			var rock_w: float = WorldLayout.rock_slope_factor(wx, wz)
+			var trail_w: float = WorldLayout.dirt_path_factor(wx, wz)
+			var road_w: float = WorldLayout.road_factor(wx, wz)
+			var paved: bool = WorldLayout.is_on_paved_road(wx, wz)
+			var in_town: bool = WorldLayout.is_in_town(wx, wz, 1.0)
+
+			# Base muted countryside olive-meadow tone
+			var col := Color(0.18, 0.24, 0.16)
+			# Subtle elevation relief tint on ridges
+			col = col.lerp(Color(0.24, 0.26, 0.20), clampf(h / 9.0, 0.0, 0.55))
+			# Woodland & dense forest canopy tone
+			col = col.lerp(Color(0.09, 0.15, 0.10), clampf(forest_d * 0.92, 0.0, 0.90))
+			# Steep rocky outcrops
+			col = col.lerp(Color(0.28, 0.27, 0.25), clampf(rock_w * 0.65, 0.0, 0.65))
+			# Town cleared gravel/lot tone
+			if in_town:
+				col = col.lerp(Color(0.24, 0.25, 0.22), 0.55)
+			# Dirt forest trails
+			if trail_w > 0.12:
+				col = col.lerp(Color(0.41, 0.34, 0.24), clampf(trail_w * 0.85, 0.0, 0.85))
+			# Unpaved dirt/gravel road
+			if road_w > 0.08:
+				col = col.lerp(Color(0.50, 0.43, 0.33), clampf(road_w * 0.95, 0.0, 0.95))
+			# Paved town asphalt streets (high readability!)
+			if paved:
+				col = Color(0.32, 0.33, 0.35)
+
+			col = Color(col.r * shade, col.g * shade, col.b * shade, 1.0)
+
+			# Playable sector boundary subtle dashed frame (+/-122 m)
+			if absf(absf(wx) - WorldLayout.PLAYER_BOUND) < 1.2 or absf(absf(wz) - WorldLayout.PLAYER_BOUND) < 1.2:
+				if ((px + py) / 4) % 2 == 0:
+					col = Color(0.76, 0.54, 0.24, 1.0)
+
+			img.set_pixel(px, py, col)
+
+	_base_tex = ImageTexture.create_from_image(img)
+
+func _build_map_quad() -> void:
+	if _map_rect != null:
+		_map_rect.queue_free()
+	var sh := Shader.new()
+	sh.code = CIRCLE_MAP_SHADER
+	_map_mat = ShaderMaterial.new()
+	_map_mat.shader = sh
+	_map_mat.set_shader_parameter("map_tex", _base_tex)
+
+	_map_rect = ColorRect.new()
+	_map_rect.color = Color.WHITE
+	_map_rect.material = _map_mat
+	_map_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_map_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_map_rect)
+	# Ensure _draw() overlays sit above the shader quad via a dedicated child Control
+	move_child(_map_rect, 0)
+
+	var overlay := _MinimapOverlay.new()
+	overlay.name = "MinimapOverlay"
+	overlay.owner_map = self
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(overlay)
+
+func _init_locations() -> void:
+	_locations.clear()
+	_locations.append({
+		"id": "shelter",
+		"name": "Shelter",
+		"pos": Vector2(0.0, 0.0),
+		"kind": "shelter",
+		"discovered": true
+	})
+	_locations.append({
+		"id": "campfire",
+		"name": "Campfire",
+		"pos": WorldLayout.CAMPFIRE_POS,
+		"kind": "campfire",
+		"discovered": true
+	})
+	_locations.append({
+		"id": "town_center",
+		"name": "Millbrook",
+		"pos": WorldLayout.TOWN_CENTER,
+		"kind": "town",
+		"discovered": false
+	})
+	for b in _buildings:
+		_locations.append({
+			"id": str(b["id"]),
+			"name": str(b["name"]),
+			"pos": Vector2(float(b["cx"]), float(b["cz"])),
+			"kind": str(b["kind"]),
+			"discovered": false
+		})
+	_recompute_discovery()
+
+func get_zoom_radius_m() -> float:
+	return ZOOM_RADII[clampi(zoom_idx, 0, ZOOM_RADII.size() - 1)]
+
+func zoom_in() -> float:
+	zoom_idx = maxi(0, zoom_idx - 1)
+	_update_shader_params()
+	_redraw_all()
+	return get_zoom_radius_m()
+
+func zoom_out() -> float:
+	zoom_idx = mini(ZOOM_RADII.size() - 1, zoom_idx + 1)
+	_update_shader_params()
+	_redraw_all()
+	return get_zoom_radius_m()
+
+func toggle_orientation() -> bool:
+	heading_up = not heading_up
+	_update_shader_params()
+	_redraw_all()
+	return heading_up
+
+func update_state(
+	player_xz: Vector2,
+	player_yaw: float,
+	car_xz: Vector2,
+	car_yaw: float,
+	in_vehicle: bool,
+	campfire_lit: bool
+) -> void:
+	_player_pos = player_xz
+	_player_yaw = player_yaw
+	_car_pos = car_xz
+	_car_yaw = car_yaw
+	_in_vehicle = in_vehicle
+	_campfire_lit = campfire_lit
+	_recompute_discovery()
+	_update_shader_params()
+	_redraw_all()
+
+func _recompute_discovery() -> void:
+	var focus: Vector2 = _car_pos if _in_vehicle else _player_pos
+	var d_count: int = 0
+	for loc in _locations:
+		if not bool(loc["discovered"]):
+			var lp: Vector2 = loc["pos"]
+			var rad: float = 28.0 if str(loc["kind"]) == "town" else DISCOVERY_RADIUS
+			if focus.distance_to(lp) <= rad:
+				loc["discovered"] = true
+		if bool(loc["discovered"]):
+			d_count += 1
+	discovered_count = d_count
+	marker_count = _locations.size() + 1 # +1 for dynamic vehicle marker
+
+func _get_map_rotation() -> float:
+	# Godot yaw=0 looks toward -Z (North = map up). Positive yaw turns CCW (left).
+	# In heading-up mode, rotate world texture so player forward points UP (-Y on screen).
+	if not heading_up:
+		return 0.0
+	return -_player_yaw
+
+func _update_shader_params() -> void:
+	if _map_mat == null:
+		return
+	var focus: Vector2 = _car_pos if _in_vehicle else _player_pos
+	var half: float = WorldLayout.HALF_WORLD
+	var cu: float = (focus.x + half) / WorldLayout.GROUND_SIZE
+	var cv: float = (focus.y + half) / WorldLayout.GROUND_SIZE
+	var uv_r: float = get_zoom_radius_m() / WorldLayout.GROUND_SIZE
+	_map_mat.set_shader_parameter("center_uv", Vector2(cu, cv))
+	_map_mat.set_shader_parameter("uv_radius", uv_r)
+	_map_mat.set_shader_parameter("rot_rad", _get_map_rotation())
+
+func _redraw_all() -> void:
+	var ov := get_node_or_null("MinimapOverlay") as Control
+	if ov != null:
+		ov.queue_redraw()
+
+func _world_to_map_px(world_xz: Vector2, center_px: Vector2, map_r_px: float) -> Dictionary:
+	var focus: Vector2 = _car_pos if _in_vehicle else _player_pos
+	var rel: Vector2 = world_xz - focus
+	var rot: float = _get_map_rotation()
+	# Inverse of shader sampling rotation so markers lock pixel-accurately onto terrain!
+	var cs: float = cos(-rot)
+	var sn: float = sin(-rot)
+	var r_vec := Vector2(rel.x * cs - rel.y * sn, rel.x * sn + rel.y * cs)
+	var px_per_m: float = map_r_px / get_zoom_radius_m()
+	var offset: Vector2 = r_vec * px_per_m
+	var max_edge: float = map_r_px - 7.0
+	var clamped: bool = offset.length() > max_edge
+	if clamped:
+		offset = offset.normalized() * max_edge
+	return {"pt": center_px + offset, "clamped": clamped, "raw_dist": offset.length()}
+
+class _MinimapOverlay:
+	extends Control
+	var owner_map: Minimap
+
+	func _draw() -> void:
+		if owner_map == null or not owner_map.is_initialized:
+			return
+		var t0: int = Time.get_ticks_usec()
+		var center := size * 0.5
+		var map_r: float = minf(size.x, size.y) * 0.5 - 1.5
+		var px_per_m: float = map_r / owner_map.get_zoom_radius_m()
+		var rot: float = owner_map._get_map_rotation()
+
+		# Subtle inner range ring (half radius)
+		draw_arc(center, map_r * 0.5, 0.0, TAU, 36, Color(0.85, 0.88, 0.82, 0.14), 1.0, true)
+
+		# Shelter footprint (10 m x 8 m at origin)
+		_draw_building_rect(center, map_r, px_per_m, rot, Vector2(0.0, 0.0), Vector2(10.0, 8.0), Color(0.72, 0.68, 0.58, 0.90), true)
+
+		# Actual town building footprints from WorldLayout / TownBuilder
+		for b in owner_map._buildings:
+			var bp := Vector2(float(b["cx"]), float(b["cz"]))
+			var bs := Vector2(float(b["w"]), float(b["d"]))
+			var is_ent: bool = bool(b.get("enterable", false))
+			var col := Color(0.86, 0.58, 0.30, 0.92) if is_ent else Color(0.62, 0.65, 0.68, 0.85)
+			_draw_building_rect(center, map_r, px_per_m, rot, bp, bs, col, is_ent)
+
+		# Discovery rings / POI dots
+		for loc in owner_map._locations:
+			var kind: String = str(loc["kind"])
+			var info: Dictionary = owner_map._world_to_map_px(loc["pos"], center, map_r)
+			var pt: Vector2 = info["pt"]
+			var clamped: bool = bool(info["clamped"])
+			var disc: bool = bool(loc["discovered"])
+			if kind == "campfire":
+				var fc := Color(1.0, 0.62, 0.16, 0.96) if owner_map._campfire_lit else Color(0.85, 0.42, 0.24, 0.72)
+				draw_circle(pt, 3.6 if not clamped else 2.8, fc)
+			elif kind == "town":
+				draw_arc(pt, 5.2 if not clamped else 3.8, 0.0, TAU, 16, Color(0.96, 0.82, 0.40, 0.90 if disc else 0.58), 1.4, true)
+			elif kind == "shelter":
+				draw_circle(pt, 2.8, Color(0.94, 0.90, 0.76, 0.92))
+			elif not clamped and disc:
+				draw_circle(pt, 2.2, Color(0.95, 0.80, 0.45, 0.75))
+
+		# Drivable Vehicle Marker (always visible even at edge so player never loses car!)
+		var car_info: Dictionary = owner_map._world_to_map_px(owner_map._car_pos, center, map_r)
+		var cpt: Vector2 = car_info["pt"]
+		var c_clamped: bool = bool(car_info["clamped"])
+		var car_col := Color(0.28, 0.88, 0.96, 1.0) if not c_clamped else Color(0.28, 0.88, 0.96, 0.88)
+		var c_dir_ang: float = -owner_map._car_yaw - rot
+		var c_fwd := Vector2(-sin(-c_dir_ang), -cos(-c_dir_ang))
+		var c_right := Vector2(c_fwd.y, -c_fwd.x)
+		var car_poly := PackedVector2Array([
+			cpt + c_fwd * 5.2,
+			cpt + c_right * 3.4 - c_fwd * 2.4,
+			cpt - c_right * 3.4 - c_fwd * 2.4
+		])
+		draw_circle(cpt, 5.0, Color(0.05, 0.12, 0.15, 0.88))
+		draw_colored_polygon(car_poly, car_col)
+
+		# Player directional arrow at center (points straight UP in Heading-Up mode!)
+		var p_ang: float = 0.0 if owner_map.heading_up else -owner_map._player_yaw
+		var fwd := Vector2(sin(p_ang), -cos(p_ang))
+		var right := Vector2(-fwd.y, fwd.x)
+		var arrow := PackedVector2Array([
+			center + fwd * 7.2,
+			center + right * 4.8 - fwd * 4.8,
+			center - fwd * 2.2,
+			center - right * 4.8 - fwd * 4.8
+		])
+		draw_colored_polygon(arrow, Color(0.98, 0.96, 0.88, 1.0))
+		draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Color(0.08, 0.09, 0.10, 0.92), 1.3, true)
+
+		# Crisp outer circular bezel & cardinal ticks
+		draw_arc(center, map_r, 0.0, TAU, 48, Color(0.89, 0.60, 0.17, 0.78), 2.2, true)
+		draw_arc(center, map_r - 2.0, 0.0, TAU, 48, Color(0.08, 0.10, 0.12, 0.75), 1.2, true)
+		for k in range(4):
+			var ta: float = float(k) * PI * 0.5 - rot - PI * 0.5
+			var p_in: Vector2 = center + Vector2(cos(ta), sin(ta)) * (map_r - 6.0)
+			var p_out: Vector2 = center + Vector2(cos(ta), sin(ta)) * (map_r - 1.0)
+			draw_line(p_in, p_out, Color(0.94, 0.80, 0.44, 0.75) if k == 0 else Color(0.75, 0.78, 0.74, 0.42), 1.6 if k == 0 else 1.0, true)
+
+		# North "N" badge riding on the rotating bezel
+		var n_ang: float = -PI * 0.5 - rot
+		var n_pt: Vector2 = center + Vector2(cos(n_ang), sin(n_ang)) * (map_r - 12.0)
+		draw_circle(n_pt, 7.6, Color(0.06, 0.08, 0.11, 0.88))
+		draw_arc(n_pt, 7.6, 0.0, TAU, 16, Color(0.92, 0.34, 0.28, 0.85), 1.2, true)
+		var font: Font = ThemeDB.fallback_font
+		if font != null:
+			draw_string(font, n_pt + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.88, 0.76, 1.0))
+			# Compact zoom radius readout anchored inside bottom rim
+			var ztxt: String = "%dm" % int(round(owner_map.get_zoom_radius_m()))
+			draw_string(font, Vector2(center.x - 13.0, size.y - 8.0), ztxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.86, 0.88, 0.84, 0.85))
+
+		owner_map.last_draw_usec = Time.get_ticks_usec() - t0
+
+	func _draw_building_rect(
+		center: Vector2,
+		map_r: float,
+		px_per_m: float,
+		rot: float,
+		b_pos: Vector2,
+		b_size: Vector2,
+		col: Color,
+		outline: bool
+	) -> void:
+		var focus: Vector2 = owner_map._car_pos if owner_map._in_vehicle else owner_map._player_pos
+		var hw: float = b_size.x * 0.5
+		var hd: float = b_size.y * 0.5
+		var cs: float = cos(-rot)
+		var sn: float = sin(-rot)
+		var corners_w: Array[Vector2] = [
+			b_pos + Vector2(-hw, -hd),
+			b_pos + Vector2( hw, -hd),
+			b_pos + Vector2( hw,  hd),
+			b_pos + Vector2(-hw,  hd)
+		]
+		var poly := PackedVector2Array()
+		var any_in: bool = false
+		for cw in corners_w:
+			var rel: Vector2 = cw - focus
+			var rv := Vector2(rel.x * cs - rel.y * sn, rel.x * sn + rel.y * cs) * px_per_m
+			if rv.length() <= map_r - 2.0:
+				any_in = true
+			poly.append(center + rv)
+		if not any_in:
+			return
+		# Clamp corners softly so buildings near rim never spill outside bezel
+		for i in range(poly.size()):
+			var d: Vector2 = poly[i] - center
+			if d.length() > map_r - 2.0:
+				poly[i] = center + d.normalized() * (map_r - 2.0)
+		draw_colored_polygon(poly, col)
+		if outline:
+			draw_polyline(PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[0]]), Color(0.08, 0.09, 0.10, 0.90), 1.0, true)

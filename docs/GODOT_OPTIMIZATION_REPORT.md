@@ -382,4 +382,46 @@ Additional town elements:
 
 > **Verification Status:** Static checks passed (`0` errors across all 12 GDScript files, cross-script signatures/signals, `289.4 KB` town textures, `86.2 KB` WAV loops, `project.godot` / `export_presets.cfg` version sync, and exact `WorldLayout.road_center_z(x)` clearance checks). **v0.7.0-e3 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
 
+---
+
+## 13. v0.7.1-e3 — Environment Phase E3 Correction (Town + Car Visibility + Minimap)
+
+### Root Cause Diagnosis (Why Car & Town Were Not Visible in v0.7.0-e3)
+Inspection of `main.gd`, `world_layout.gd`, `town_builder.gd`, `drivable_car.gd`, `project.godot`, and `export_presets.cfg` proved that **all town buildings, textures, signs, and the drivable car were instantiated and exported correctly** (`export_filter="all_resources"`, zero `FileAccess.file_exists` calls, valid textures & WAVs). The real failure was **camera framing & placement**:
+- Spawn was `(-2.2, 10.6)` with default `_yaw = -0.34` and `HFOV = 96°` (`±48°`).
+- **Every single building** (`x = 36..111`, `45–93 m` away) and the **drivable car** (`61.5, 18.0`, `64.1 m` away at `77.1°` off-axis) sat **`62°–91°` outside the initial spawn view** (`103°–132°` off the intro camera!).
+- Trees along `x = 12..36` obstructed the eastern road sightline, and there was no minimap or runtime diagnostic overlay to direct the player.
+
+### Fixes & Hardening Applied (`versionCode 9`)
+1. **Relocated Millbrook Crossing West (`world_layout.gd` + `town_builder.gd`):**
+   - `TOWN_CENTER = (50.0, 16.0)`, `TOWN_MIN_X/MAX_X = 22.0..84.0`, `TOWN_MIN_Z/MAX_Z = -10.0..39.0`, `TOWN_TARGET_ELEV = 0.85 m`, `CROSS_STREET_X = 50.0`, `PAVED_ROAD_START_X..END_X = 16.0..86.0`.
+   - All **7 distinct buildings** (`0` overlaps verified, registered via `WorldLayout.register_building_meta`): `Shed_Store (28.0, 5.0)`, `House_A (38.5, 3.2)` *[enterable]*, `Shop_Main (63.0, 3.5)` *[enterable]*, `Garage_Workshop (77.5, 4.2)` *(relocated onto dedicated apron)*, `Community_Hall (36.0, 30.5)`, `House_B (63.0, 30.0)` *[enterable]*, `House_C (78.0, 28.0)`.
+   - Moved `Wreck_Pickup` to `(77.5, 11.45)` (clear of `Garage_Workshop` wall) and `StopSign_NW` to `(45.8, 12.0)` (clear of asphalt edge onto curb sidewalk); `10` utility poles with drooping cables, `5` signs, `3` wrecks.
+   - Removed `visibility_range_end` caps (`0.0`) on all 9 static town meshes so origin-distance culling can never hide town geometry; added `push_warning` on empty mesh.
+2. **Car & Spawn Sightline (`world_layout.gd` + `drivable_car.gd` + `main.gd`):**
+   - Moved car to `CAR_SPAWN = (14.8, 14.1)` (`~17.4 m` east of spawn, right on the road facing Millbrook Crossing).
+   - Added `WorldLayout.is_in_spawn_sightline(x, z)` (`x: 5..24, z: 4..25`) excluding trees, rocks, and bushes from the view corridor.
+   - Framed spawn/intro cameras east-southeast (`_yaw = -1.35`, `INTRO_START_YAW = -1.62`): **all 7 buildings, `SignMillbrook`, campfire, and the car now sit inside the initial `96°` HFOV** (`1.8°–35.4°` off-axis for main cam; `4.0°–22.4°` for intro cam).
+   - Added `_mesh_count`, `is_visual_ready()`, `get_mesh_count()`, and defensive null-guards in `DrivableCar`.
+3. **Functional Circular Survival Minimap (`godot/scripts/minimap.gd`):**
+   - Zero second `Camera3D`: bakes a single `256×256` RGBA8 `ImageTexture` (`~256 KB` VRAM) once from actual `WorldLayout` height hillshade, `woodland_density`, `rock_slope_factor`, trails, roads, and `±122 m` sector border.
+   - Inline GLES3 `canvas_item` circular shader (`CIRCLE_MAP_SHADER`) handles clipping, vignette, zoom (`34 / 56 / 88 / 128 m`), and North-up / Heading-up rotation in 1 GPU draw call.
+   - Overlay draws shelter & real town building footprints (`buildings_meta`), campfire state, discovery POIs, clamped live cyan vehicle marker, centered player arrow, rotating `N` badge, and zoom readout.
+   - Top-right HUD (`survival_hud.gd`, `148×148 px`) with 4 multi-touch `48×48` buttons (`-`, `+`, `N`/`H`, `×`) and minimized `Map` chip (`60×48`); updated at `20 Hz`.
+4. **Live Debug Diagnostics (`main.gd` + `telemetry.gd`):**
+   - Compact `Perf` overlay & JSON export (`debug_diagnostics`) report active world scene, `Town:YES/NO(7b/9m)`, `Car:YES/NO (x,y,z)`, `Plr:(x,y,z)`, and `Map:YES/NO(markers/ms)`.
+
+### Honest v0.7.0-e3 vs v0.7.1-e3 Comparison
+| Metric | v0.7.0-e3 | v0.7.1-e3 | Notes |
+|---|---|---|---|
+| Town visible from spawn (`96°` HFOV) | **0 / 7 buildings** (`62°–91°` off-axis) | **7 / 7 buildings** (`1.8°–35.4°` off-axis) | Verified mathematically |
+| Car visible from spawn (`96°` HFOV) | **NO** (`64.1 m`, `77.1°` off-axis) | **YES** (`17.4 m` from spawn, `18.0°` main / `7.0°` intro) | Sightline cleared of trees/rocks/bushes |
+| Town `visibility_range_end` | Set on meshes | **`0.0` (never culled)** | Prevents distance hide bugs |
+| Minimap | None | **Circular `256×256` baked shader + vector markers** | ~`256 KB` VRAM, zero 2nd `Camera3D` |
+| Diagnostics overlay & JSON | Basic perf/zone | **+ Scene/Town/Car/Player/Minimap status** | Built into `Perf` card & JSON |
+| Avg FPS / 1% Low / VRAM (Redmi Note 7 Pro) | **Not tested** | **Not tested** | **No fabricated numbers — run CI APK on device** |
+
+> **Verification Status:** Static checks passed across all **13** GDScript files (`0` errors, `0` format mismatches, `0` building overlaps, `0` HUD overlaps at `1280×720`, shader & `res://` asset checks OK, `Wreck_Pickup` and `StopSign_NW` clearances tightened). **Godot `4.4.1` is NOT installed locally — no screenshots or local APK exist. `v0.7.1-e3` has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
+
+
 

@@ -188,20 +188,31 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	# 1. Paved Main Street, Cross-Street, Sidewalks, Curbs & Damaged Asphalt Patches
 	_build_roads_and_sidewalks(st_asph, st_conc)
 
-	# 2. Enterable Residential House A — Colonial Cottage (53.0, 2.5, facing +Z south)
-	_build_enterable_house_a(layout, st_side, st_conc, st_wood, st_roof, st_glass, Vector3(53.0, WorldLayout.TOWN_TARGET_ELEV, 2.5), 0.0)
+	# 2. Enterable Residential House A — Colonial Cottage (38.5, 3.2, facing +Z south)
+	var ty: float = WorldLayout.TOWN_TARGET_ELEV
+	_build_enterable_house_a(layout, st_side, st_conc, st_wood, st_roof, st_glass, Vector3(38.5, ty, 3.2), 0.0)
+	layout.register_building_meta("house_a", "House A", 38.5, 3.2, 10.0, 8.0, "house", true)
 
-	# 3. Enterable Residential House B — Weathered Farmhouse (89.0, 30.5, facing -Z north)
-	_build_enterable_house_b(layout, st_side, st_conc, st_wood, st_roof, st_glass, Vector3(89.0, WorldLayout.TOWN_TARGET_ELEV, 30.5), PI)
+	# 3. Enterable Residential House B — Weathered Farmhouse (63.0, 30.0, facing -Z north)
+	_build_enterable_house_b(layout, st_side, st_conc, st_wood, st_roof, st_glass, Vector3(63.0, ty, 30.0), PI)
+	layout.register_building_meta("house_b", "House B", 63.0, 30.0, 11.0, 8.5, "house", true)
 
-	# 4. Enterable Commercial Shop — Millbrook Grocery (89.0, 2.8, facing +Z south)
-	_build_enterable_shop(layout, st_brick, st_conc, st_wood, st_roof, st_glass, Vector3(89.0, WorldLayout.TOWN_TARGET_ELEV, 2.8), 0.0)
+	# 4. Enterable Commercial Shop — Millbrook Grocery (63.0, 3.5, facing +Z south)
+	_build_enterable_shop(layout, st_brick, st_conc, st_wood, st_roof, st_glass, Vector3(63.0, ty, 3.5), 0.0)
+	layout.register_building_meta("shop_main", "Grocery", 63.0, 3.5, 12.0, 8.5, "shop", true)
 
-	# 5. Exterior Town Buildings (larger public building + workshop + cottage + shed)
-	_build_exterior_community_hall(layout, st_brick, st_conc, st_wood, st_roof, st_glass, Vector3(53.0, WorldLayout.TOWN_TARGET_ELEV, 31.5), PI)
-	_build_exterior_garage(layout, st_conc, st_roof, st_wood, st_glass, Vector3(60.5, WorldLayout.TOWN_TARGET_ELEV, -5.0), PI * 0.5)
-	_build_exterior_house_c(layout, st_side, st_conc, st_wood, st_roof, st_glass, Vector3(105.0, WorldLayout.TOWN_TARGET_ELEV, 28.0), PI)
-	_build_exterior_shed(layout, st_wood, st_roof, st_conc, Vector3(42.5, WorldLayout.TOWN_TARGET_ELEV, 4.2), 0.0)
+	# 5. Exterior Town Buildings (larger public building + garage workshop + cottage + shed)
+	_build_exterior_community_hall(layout, st_brick, st_conc, st_wood, st_roof, st_glass, Vector3(36.0, ty, 30.5), PI)
+	layout.register_building_meta("community_hall", "Hall", 36.0, 30.5, 14.0, 10.0, "public", false)
+
+	_build_exterior_garage(layout, st_conc, st_roof, st_wood, st_glass, Vector3(77.5, ty, 4.2), 0.0)
+	layout.register_building_meta("garage_workshop", "Garage", 77.5, 4.2, 10.0, 8.4, "garage", false)
+
+	_build_exterior_house_c(layout, st_side, st_conc, st_wood, st_roof, st_glass, Vector3(78.0, ty, 28.0), PI)
+	layout.register_building_meta("house_c", "House C", 78.0, 28.0, 8.4, 7.4, "house", false)
+
+	_build_exterior_shed(layout, st_wood, st_roof, st_conc, Vector3(28.0, ty, 5.0), 0.0)
+	layout.register_building_meta("shed_store", "Shed", 28.0, 5.0, 5.8, 4.8, "shed", false)
 
 	# 6. Yard Fences, Garden Walls & Open Driveway Gates
 	_build_fences_and_walls(layout, st_wood, st_conc)
@@ -210,34 +221,43 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	_build_poles_and_cables(layout, st_wood, st_roof, st_cable)
 
 	# 8. 3 Abandoned Parked Vehicle Wrecks along town curbs & garage apron
-	_build_parked_wreck(layout, st_paint, st_glass, Vector3(47.2, WorldLayout.TOWN_TARGET_ELEV, 13.0), -0.14, Color(0.32, 0.36, 0.28), false) # Rusted olive sedan
-	_build_parked_wreck(layout, st_paint, st_glass, Vector3(98.5, WorldLayout.TOWN_TARGET_ELEV, 20.4), PI + 0.08, Color(0.24, 0.29, 0.38), false) # Faded navy hatchback
-	_build_parked_wreck(layout, st_paint, st_glass, Vector3(65.0, WorldLayout.TOWN_TARGET_ELEV, -5.2), 0.38, Color(0.42, 0.22, 0.20), true) # Oxidized maroon pickup
+	_build_parked_wreck(layout, st_paint, st_glass, Vector3(32.5, ty, 10.6), -0.18, Color(0.32, 0.36, 0.28), false) # Rusted olive sedan
+	_build_parked_wreck(layout, st_paint, st_glass, Vector3(73.0, ty, 21.8), PI + 0.10, Color(0.24, 0.29, 0.38), false) # Faded navy hatchback
+	_build_parked_wreck(layout, st_paint, st_glass, Vector3(77.5, ty, 11.45), 0.24, Color(0.42, 0.22, 0.20), true) # Oxidized maroon pickup
 
-	# Commit batched town meshes (super low draw calls — 9 static draws for the ENTIRE town!)
-	_add_committed_mesh(root, "TownRoadsAsphalt", st_asph, mat_asphalt, false, 260.0, true)
-	_add_committed_mesh(root, "TownConcrete", st_conc, mat_concrete, true, 220.0, true)
-	_add_committed_mesh(root, "TownSiding", st_side, mat_siding, true, 220.0, true)
-	_add_committed_mesh(root, "TownBrick", st_brick, mat_brick, true, 220.0, true)
-	_add_committed_mesh(root, "TownTimberProps", st_wood, mat_wood, false, 200.0, true)
-	_add_committed_mesh(root, "TownRoofsMetal", st_roof, mat_roof, true, 220.0, true)
-	_add_committed_mesh(root, "TownWindowsGlass", st_glass, mat_glass, false, 160.0, false)
-	_add_committed_mesh(root, "TownOverheadCables", st_cable, mat_cable, false, 140.0, false)
-	_add_committed_mesh(root, "TownWreckedVehicles", st_paint, mat_paint, true, 180.0, false)
+	# Commit batched town meshes (9 static draws for the ENTIRE town; no origin-distance culling!)
+	var mesh_count: int = 0
+	mesh_count += _add_committed_mesh(root, "TownRoadsAsphalt", st_asph, mat_asphalt, false, true)
+	mesh_count += _add_committed_mesh(root, "TownConcrete", st_conc, mat_concrete, true, true)
+	mesh_count += _add_committed_mesh(root, "TownSiding", st_side, mat_siding, true, true)
+	mesh_count += _add_committed_mesh(root, "TownBrick", st_brick, mat_brick, true, true)
+	mesh_count += _add_committed_mesh(root, "TownTimberProps", st_wood, mat_wood, false, true)
+	mesh_count += _add_committed_mesh(root, "TownRoofsMetal", st_roof, mat_roof, true, true)
+	mesh_count += _add_committed_mesh(root, "TownWindowsGlass", st_glass, mat_glass, false, false)
+	mesh_count += _add_committed_mesh(root, "TownOverheadCables", st_cable, mat_cable, false, false)
+	mesh_count += _add_committed_mesh(root, "TownWreckedVehicles", st_paint, mat_paint, true, false)
 
 	# 9. Weathered Signs (separate crisp textured panels)
-	_add_sign_board(root, "SignMillbrook", "sign_millbrook.png", Vector3(34.5, WorldLayout.sample_height(34.5, 10.0) + 1.85, 10.0), Vector2(2.6, 1.3), -PI * 0.5)
-	_add_sign_board(root, "SignGrocery", "sign_grocery.png", Vector3(89.0, WorldLayout.TOWN_TARGET_ELEV + 3.85, 7.18), Vector2(5.6, 1.4), 0.0)
-	_add_sign_board(root, "SignCommunity", "sign_community.png", Vector3(53.0, WorldLayout.TOWN_TARGET_ELEV + 4.35, 26.32), Vector2(5.8, 1.45), PI)
-	_add_stop_sign(root, layout, "StopSign_NW", Vector3(66.8, WorldLayout.TOWN_TARGET_ELEV, 12.6), -PI * 0.5)
-	_add_stop_sign(root, layout, "StopSign_SE", Vector3(75.4, WorldLayout.TOWN_TARGET_ELEV, 21.6), PI * 0.5)
+	_add_sign_board(root, "SignMillbrook", "sign_millbrook.png", Vector3(21.5, WorldLayout.sample_height(21.5, 9.8) + 1.85, 9.8), Vector2(2.6, 1.3), -PI * 0.5)
+	_add_sign_board(root, "SignGrocery", "sign_grocery.png", Vector3(63.0, ty + 3.85, 7.92), Vector2(5.6, 1.4), 0.0)
+	_add_sign_board(root, "SignCommunity", "sign_community.png", Vector3(36.0, ty + 4.35, 25.32), Vector2(5.8, 1.45), PI)
+	_add_stop_sign(root, layout, "StopSign_NW", Vector3(45.8, ty, 12.0), -PI * 0.5)
+	_add_stop_sign(root, layout, "StopSign_SE", Vector3(54.4, ty, 21.8), PI * 0.5)
+
+	var tex_loaded: int = 0
+	for t in [concrete_tex, wood_tex, rust_tex, asphalt_tex, siding_tex, brick_tex]:
+		if t != null:
+			tex_loaded += 1
 
 	return {
+		"instantiated": mesh_count >= 6,
+		"meshes_created": mesh_count,
+		"textures_loaded": tex_loaded,
 		"enterable_buildings": 3,
 		"exterior_buildings": 4,
-		"total_buildings": 7,
+		"total_buildings": layout.buildings_meta.size(),
 		"parked_wrecks": 3,
-		"utility_poles": 12
+		"utility_poles": 10
 	}
 
 static func _add_committed_mesh(
@@ -246,21 +266,22 @@ static func _add_committed_mesh(
 	st: SurfaceTool,
 	mat: Material,
 	cast_shadow: bool,
-	vis_end: float,
 	needs_tangents: bool = true
-) -> void:
+) -> int:
 	if needs_tangents:
 		st.generate_tangents()
 	var mesh: ArrayMesh = st.commit()
 	if mesh == null or mesh.get_surface_count() == 0:
-		return
+		push_warning("TownBuilder: empty mesh skipped: " + name_str)
+		return 0
 	var mi := MeshInstance3D.new()
 	mi.name = name_str
 	mi.mesh = mesh
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = vis_end
+	mi.visibility_range_end = 0.0 # Never cull town geometry based on origin distance
 	parent.add_child(mi)
+	return 1
 
 static func _build_roads_and_sidewalks(st_asph: SurfaceTool, st_conc: SurfaceTool) -> void:
 	var y_road: float = WorldLayout.TOWN_TARGET_ELEV + 0.04
@@ -277,7 +298,7 @@ static func _build_roads_and_sidewalks(st_asph: SurfaceTool, st_conc: SurfaceToo
 		var z1: float = WorldLayout.road_center_z(x1)
 		var h0: float = WorldLayout.sample_height(x0, z0) + (0.015 if i == 0 else 0.045)
 		var h1: float = WorldLayout.sample_height(x1, z1) + (0.015 if i == segs - 1 else 0.045)
-		var c := Color(0.84, 0.82, 0.78) if (i % 5 != 2) else Color(0.68, 0.67, 0.65) # Damaged/patched slabs
+		var c := Color(0.95, 0.93, 0.90) if (i % 5 != 2) else Color(0.76, 0.75, 0.72) # Damaged/patched slabs
 		var p00 := Vector3(x0, h0, z0 - hw)
 		var p10 := Vector3(x1, h1, z1 - hw)
 		var p01 := Vector3(x0, h0, z0 + hw)
@@ -289,21 +310,22 @@ static func _build_roads_and_sidewalks(st_asph: SurfaceTool, st_conc: SurfaceToo
 		if i % 2 == 0 and i >= 2 and i <= segs - 3:
 			var xm: float = (x0 + x1) * 0.5
 			var zm: float = (z0 + z1) * 0.5
-			_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(xm, (h0 + h1) * 0.5 + 0.012, zm), Vector3(dx * 0.68, 0.015, 0.14), Color(0.76, 0.68, 0.42), 1.0)
+			_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(xm, (h0 + h1) * 0.5 + 0.012, zm), Vector3(dx * 0.68, 0.015, 0.14), Color(0.84, 0.74, 0.44), 1.0)
 
 		# Concrete curbs & footpaths along both sides (skip cross-street intersection)
 		var xm2: float = (x0 + x1) * 0.5
-		if xm2 > 38.0 and xm2 < 109.0 and absf(xm2 - WorldLayout.CROSS_STREET_X) > WorldLayout.CROSS_STREET_HALF_W + 0.8:
+		if xm2 > 22.0 and xm2 < 83.0 and absf(xm2 - WorldLayout.CROSS_STREET_X) > WorldLayout.CROSS_STREET_HALF_W + 0.8:
 			var y_walk: float = (h0 + h1) * 0.5
-			_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(xm2, y_walk + 0.04, z0 - hw - 1.05), Vector3(dx + 0.06, 0.14, 1.9), Color(0.86, 0.84, 0.80), 2.2)
-			_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(xm2, y_walk + 0.04, z0 + hw + 1.05), Vector3(dx + 0.06, 0.14, 1.9), Color(0.84, 0.82, 0.78), 2.2)
+			var zm2: float = (z0 + z1) * 0.5
+			_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(xm2, y_walk + 0.04, zm2 - hw - 1.05), Vector3(dx + 0.08, 0.14, 1.9), Color(0.86, 0.84, 0.80), 2.2)
+			_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(xm2, y_walk + 0.04, zm2 + hw + 1.05), Vector3(dx + 0.08, 0.14, 1.9), Color(0.84, 0.82, 0.78), 2.2)
 
-	# Cross-street running north-south through Millbrook Crossing (x = 71.0)
-	_add_oriented_box(st_asph, Transform3D.IDENTITY, Vector3(WorldLayout.CROSS_STREET_X, y_road - 0.01, 14.5), Vector3(WorldLayout.CROSS_STREET_HALF_W * 2.0, 0.06, 53.0), Color(0.80, 0.78, 0.74), 4.2)
+	# Cross-street running north-south through Millbrook Crossing (x = 50.0)
+	_add_oriented_box(st_asph, Transform3D.IDENTITY, Vector3(WorldLayout.CROSS_STREET_X, y_road - 0.01, 15.0), Vector3(WorldLayout.CROSS_STREET_HALF_W * 2.0, 0.06, 50.0), Color(0.92, 0.90, 0.86), 4.2)
 	# Damaged patch near intersection
-	_add_oriented_box(st_asph, Transform3D.IDENTITY, Vector3(69.2, y_road + 0.025, 16.4), Vector3(2.8, 0.02, 2.2), Color(0.56, 0.56, 0.55), 2.0)
-	# Garage driveway apron
-	_add_oriented_box(st_asph, Transform3D.IDENTITY, Vector3(66.2, y_road - 0.015, -5.0), Vector3(5.6, 0.05, 8.8), Color(0.76, 0.74, 0.70), 3.0)
+	_add_oriented_box(st_asph, Transform3D.IDENTITY, Vector3(48.6, y_road + 0.025, 16.5), Vector3(2.8, 0.02, 2.2), Color(0.62, 0.62, 0.60), 2.0)
+	# Garage driveway apron connecting Workshop bays to Main Street
+	_add_oriented_box(st_asph, Transform3D.IDENTITY, Vector3(77.5, y_road - 0.012, 11.4), Vector3(8.6, 0.05, 6.2), Color(0.88, 0.86, 0.82), 3.0)
 
 static func _add_room_box(
 	layout: WorldLayout,
@@ -521,12 +543,12 @@ static func _build_fences_and_walls(layout: WorldLayout, st_wood: SurfaceTool, s
 	var y: float = WorldLayout.TOWN_TARGET_ELEV
 	# Wooden split-rail fences bordering residential lots (leaving wide driveway/footpath gates open)
 	var fence_spans := [
-		[Vector3(39.0, y, 8.8), Vector3(48.5, y, 8.8)],
-		[Vector3(57.5, y, 8.8), Vector3(65.5, y, 8.8)],
-		[Vector3(76.5, y, 24.4), Vector3(84.0, y, 24.4)],
-		[Vector3(94.5, y, 24.4), Vector3(109.0, y, 24.4)],
-		[Vector3(38.0, y, -2.5), Vector3(38.0, y, 8.8)],
-		[Vector3(109.0, y, 24.4), Vector3(109.0, y, 36.0)]
+		[Vector3(24.0, y, 8.8), Vector3(33.5, y, 8.8)],
+		[Vector3(41.5, y, 8.8), Vector3(45.5, y, 8.8)],
+		[Vector3(55.0, y, 24.4), Vector3(60.0, y, 24.4)],
+		[Vector3(67.5, y, 24.4), Vector3(82.5, y, 24.4)],
+		[Vector3(23.5, y, -1.5), Vector3(23.5, y, 8.8)],
+		[Vector3(82.5, y, 24.4), Vector3(82.5, y, 36.0)]
 	]
 	for span in fence_spans:
 		var a: Vector3 = span[0]
@@ -544,17 +566,17 @@ static func _build_fences_and_walls(layout: WorldLayout, st_wood: SurfaceTool, s
 		_add_oriented_box(st_wood, rxf, Vector3(0.0, 0.42, 0.0), Vector3(0.08, 0.11, length), Color(0.70, 0.62, 0.52), 2.0)
 		_add_oriented_box(st_wood, rxf, Vector3(0.0, 0.88, 0.0), Vector3(0.08, 0.11, length), Color(0.68, 0.60, 0.50), 2.0)
 	# Low concrete wall fronting Community Hall courtyard
-	_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(46.0, y + 0.42, 24.8), Vector3(8.0, 0.84, 0.40), Color(0.78, 0.76, 0.72), 2.2)
-	layout.add_wall_box(46.0, 24.8, 4.0, 0.24)
-	_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(60.0, y + 0.42, 24.8), Vector3(7.0, 0.84, 0.40), Color(0.78, 0.76, 0.72), 2.2)
-	layout.add_wall_box(60.0, 24.8, 3.5, 0.24)
+	_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(29.0, y + 0.42, 24.4), Vector3(7.0, 0.84, 0.40), Color(0.78, 0.76, 0.72), 2.2)
+	layout.add_wall_box(29.0, 24.4, 3.5, 0.24)
+	_add_oriented_box(st_conc, Transform3D.IDENTITY, Vector3(42.5, y + 0.42, 24.4), Vector3(6.0, 0.84, 0.40), Color(0.78, 0.76, 0.72), 2.2)
+	layout.add_wall_box(42.5, 24.4, 3.0, 0.24)
 
 static func _build_poles_and_cables(layout: WorldLayout, st_wood: SurfaceTool, st_roof: SurfaceTool, st_cable: SurfaceTool) -> void:
 	var pole_coords: Array[Vector2] = [
-		Vector2(38.0, 10.6), Vector2(52.0, 11.4), Vector2(65.5, 11.8),
-		Vector2(77.0, 11.4), Vector2(92.0, 10.8), Vector2(107.0, 10.4),
-		Vector2(45.0, 23.0), Vector2(65.5, 23.0), Vector2(77.0, 23.2),
-		Vector2(95.0, 23.4), Vector2(66.5, -2.5), Vector2(76.0, 35.5)
+		Vector2(23.5, 9.8), Vector2(35.0, 10.6), Vector2(45.5, 11.4),
+		Vector2(56.0, 11.4), Vector2(69.5, 11.4), Vector2(83.0, 11.0),
+		Vector2(31.0, 22.8), Vector2(45.5, 23.0), Vector2(56.0, 23.2),
+		Vector2(70.5, 23.4)
 	]
 	var top_pts: Array[Vector3] = []
 	for pc in pole_coords:
@@ -570,7 +592,7 @@ static func _build_poles_and_cables(layout: WorldLayout, st_wood: SurfaceTool, s
 		layout.add_prop_collider(pc.x, pc.y, 0.24)
 
 	# Drooping catenary overhead cables (single lightweight ribbon strip)
-	var wire_pairs := [[0,1],[1,2],[2,3],[3,4],[4,5],[6,7],[7,8],[8,9],[2,10],[8,11]]
+	var wire_pairs := [[0,1],[1,2],[2,3],[3,4],[4,5],[6,7],[7,8],[8,9],[2,7],[3,8]]
 	for pair in wire_pairs:
 		var a: Vector3 = top_pts[pair[0]] + Vector3(0.0, -0.45, 0.0)
 		var b: Vector3 = top_pts[pair[1]] + Vector3(0.0, -0.45, 0.0)

@@ -50,22 +50,23 @@ const CAMPFIRE_WARMTH_RANGE: float = 5.5
 
 const SPAWN_POS: Vector2 = Vector2(-2.2, 10.6)
 
-# E3 Abandoned Town ("Millbrook Crossing") connected seamlessly to the eastern road
-const TOWN_CENTER: Vector2 = Vector2(71.0, 17.0)
-const TOWN_MIN_X: float = 36.0
-const TOWN_MAX_X: float = 111.0
-const TOWN_MIN_Z: float = -12.0
+# E3 Abandoned Town ("Millbrook Crossing") connected directly to the eastern road near spawn
+const TOWN_CENTER: Vector2 = Vector2(50.0, 16.0)
+const TOWN_MIN_X: float = 22.0
+const TOWN_MAX_X: float = 84.0
+const TOWN_MIN_Z: float = -10.0
 const TOWN_MAX_Z: float = 39.0
-const CROSS_STREET_X: float = 71.0
+const TOWN_BLEND_DIST: float = 12.0
+const CROSS_STREET_X: float = 50.0
 const CROSS_STREET_HALF_W: float = 3.6
-const CROSS_STREET_MIN_Z: float = -12.0
-const CROSS_STREET_MAX_Z: float = 41.0
-const PAVED_ROAD_START_X: float = 34.0
-const PAVED_ROAD_END_X: float = 114.0
-const TOWN_TARGET_ELEV: float = 1.25
-const CAR_SPAWN_X: float = 61.5
-const CAR_SPAWN_Z: float = 18.0
-const CAR_SPAWN_YAW: float = PI * 0.5 # Facing west (-X) along main street toward E1 shelter
+const CROSS_STREET_MIN_Z: float = -10.0
+const CROSS_STREET_MAX_Z: float = 40.0
+const PAVED_ROAD_START_X: float = 16.0
+const PAVED_ROAD_END_X: float = 86.0
+const TOWN_TARGET_ELEV: float = 0.85
+const CAR_SPAWN_X: float = 14.8
+const CAR_SPAWN_Z: float = 14.1
+const CAR_SPAWN_YAW: float = -PI * 0.5 + 0.16 # Angled slightly across road facing town entrance
 
 const PICKUP_NAMES: Array[String] = ["Wood Scrap", "Salvage Metal", "Ration Pack", "Water Canteen", "Medkit"]
 
@@ -108,6 +109,7 @@ var debris_items: Array[Dictionary] = []
 var targets: Array[Dictionary] = []
 var wall_boxes: Array[Dictionary] = []
 var hero_props: Array[Dictionary] = []
+var buildings_meta: Array[Dictionary] = []
 var trees_by_variant: Array[int] = [0, 0, 0, 0, 0, 0]
 
 var tree_chunks: Array = []
@@ -193,8 +195,8 @@ static func sample_height(x: float, z: float) -> float:
 	var tdx: float = maxf(0.0, maxf(TOWN_MIN_X - x, x - TOWN_MAX_X))
 	var tdz: float = maxf(0.0, maxf(TOWN_MIN_Z - z, z - TOWN_MAX_Z))
 	var t_dist: float = sqrt(tdx * tdx + tdz * tdz)
-	if t_dist < 18.0:
-		var tw: float = 1.0 - clampf(t_dist / 18.0, 0.0, 1.0)
+	if t_dist < TOWN_BLEND_DIST:
+		var tw: float = 1.0 - clampf(t_dist / TOWN_BLEND_DIST, 0.0, 1.0)
 		tw = tw * tw * (3.0 - 2.0 * tw)
 		elev = lerpf(elev, TOWN_TARGET_ELEV, tw)
 	return elev
@@ -283,6 +285,10 @@ static func woodland_density(x: float, z: float) -> float:
 static func is_in_town(x: float, z: float, margin: float = 0.0) -> bool:
 	return x >= TOWN_MIN_X - margin and x <= TOWN_MAX_X + margin and z >= TOWN_MIN_Z - margin and z <= TOWN_MAX_Z + margin
 
+static func is_in_spawn_sightline(x: float, z: float) -> bool:
+	## Keeps the natural roadside view corridor from spawn -> parked car -> town entrance unobstructed.
+	return x >= 5.0 and x <= TOWN_MIN_X + 2.0 and z >= 4.0 and z <= 25.0
+
 static func is_on_paved_road(x: float, z: float) -> bool:
 	if x >= PAVED_ROAD_START_X and x <= PAVED_ROAD_END_X:
 		if absf(z - road_center_z(x)) <= ROAD_HALF_WIDTH + 0.9:
@@ -361,6 +367,18 @@ static func _cell_coords(x: float, z: float) -> Vector2i:
 
 func add_wall_box(cx: float, cz: float, hx: float, hz: float) -> void:
 	wall_boxes.append({"cx": cx, "cz": cz, "hx": hx, "hz": hz})
+
+func register_building_meta(id: String, display_name: String, cx: float, cz: float, w: float, d: float, kind: String, enterable: bool) -> void:
+	buildings_meta.append({
+		"id": id,
+		"name": display_name,
+		"cx": cx,
+		"cz": cz,
+		"w": w,
+		"d": d,
+		"kind": kind,
+		"enterable": enterable
+	})
 
 func add_prop_collider(x: float, z: float, radius: float) -> void:
 	_register_collider(x, z, radius)
@@ -473,7 +491,7 @@ func _generate_world() -> void:
 				tries += 1
 				continue
 			var clear_building: bool = Vector2(cx, cz - 4.0).length() > 16.5
-			var clear_town: bool = not is_in_town(cx, cz, 2.5)
+			var clear_town: bool = not is_in_town(cx, cz, 2.5) and not is_in_spawn_sightline(cx, cz)
 			var clear_road: bool = road_factor(cx, cz) < 0.04
 			var clear_trail: bool = dirt_path_factor(cx, cz) < 0.30
 			if not (clear_building and clear_town and clear_road and clear_trail):
@@ -582,7 +600,7 @@ func _generate_world() -> void:
 			x = rng.range_float(-120.0, 120.0)
 			z = rng.range_float(-120.0, 120.0)
 			var clear_building: bool = Vector2(x, z - 3.5).length() > 14.5
-			var clear_town: bool = not is_in_town(x, z, 2.0)
+			var clear_town: bool = not is_in_town(x, z, 2.0) and not is_in_spawn_sightline(x, z)
 			var clear_road: bool = road_factor(x, z) < 0.04
 			var clear_trail: bool = dirt_path_factor(x, z) < 0.42
 			if clear_building and clear_town and clear_road and clear_trail:
@@ -682,7 +700,7 @@ func _generate_world() -> void:
 			x = rng.range_float(-116.0, 116.0)
 			z = rng.range_float(-116.0, 116.0)
 			var in_shelter: bool = absf(x) < BUILDING_HALF_W + 2.2 and absf(z) < BUILDING_HALF_D + 2.2
-			var in_town_core: bool = is_in_town(x, z, -2.0) and not is_on_paved_road(x, z)
+			var in_town_core: bool = (is_in_town(x, z, -2.0) and not is_on_paved_road(x, z)) or is_in_spawn_sightline(x, z)
 			var on_road: bool = road_factor(x, z) > 0.06 or is_on_paved_road(x, z)
 			var on_trail: bool = dirt_path_factor(x, z) > 0.38
 			var near_fire: bool = Vector2(x, z).distance_to(CAMPFIRE_POS) < 2.2

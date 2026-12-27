@@ -82,6 +82,13 @@ var _cycle_btn: Button
 var _qual_btn: Button
 var _bench_btn: Button
 
+var minimap: Minimap
+var _minimap_box: VBoxContainer
+var _minimap_ctrl_row: HBoxContainer
+var _minimap_expand_btn: Button
+var _minimap_orient_btn: Button
+var _minimap_minimized: bool = false
+
 var _joy_touch_id: int = -1
 var _joy_origin: Vector2 = Vector2.ZERO
 var _joy_radius: float = 52.0
@@ -206,7 +213,7 @@ func _build_ui() -> void:
 	_metrics_panel.add_child(mbox)
 
 	var mtitle := Label.new()
-	mtitle.text = "AFTERLANE v0.7.0-e3 · GODOT 4.4.1 (GL Compat)"
+	mtitle.text = "AFTERLANE v0.7.1-e3 · GODOT 4.4.1 (GL Compat)"
 	mtitle.add_theme_font_size_override("font_size", 11)
 	mtitle.modulate = Color(0.95, 0.72, 0.30)
 	mbox.add_child(mtitle)
@@ -303,6 +310,73 @@ func _build_ui() -> void:
 	var perf_btn := _make_button("Perf", Vector2(52, 48))
 	_register_button(perf_btn, _toggle_perf_panel, "perf")
 	top_bar.add_child(perf_btn)
+
+	# --- Top-right below toolbar: Circular Survival Minimap + touch controls ---
+	_minimap_box = VBoxContainer.new()
+	_minimap_box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_minimap_box.offset_left = -12
+	_minimap_box.offset_right = -12
+	_minimap_box.offset_top = 68
+	_minimap_box.offset_bottom = 272
+	_minimap_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_minimap_box.alignment = BoxContainer.ALIGNMENT_END
+	_minimap_box.add_theme_constant_override("separation", 6)
+	_minimap_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_minimap_box)
+
+	var map_row := HBoxContainer.new()
+	map_row.alignment = BoxContainer.ALIGNMENT_END
+	map_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_minimap_box.add_child(map_row)
+
+	minimap = Minimap.new()
+	minimap.name = "CircularMinimap"
+	map_row.add_child(minimap)
+
+	_minimap_ctrl_row = HBoxContainer.new()
+	_minimap_ctrl_row.alignment = BoxContainer.ALIGNMENT_END
+	_minimap_ctrl_row.add_theme_constant_override("separation", 4)
+	_minimap_ctrl_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_minimap_box.add_child(_minimap_ctrl_row)
+
+	var map_out_btn := _make_button("-", Vector2(48, 48))
+	_register_button(map_out_btn, func():
+		if minimap != null:
+			var r: float = minimap.zoom_out()
+			show_toast("Map radius: %dm" % int(round(r)), 1.5)
+	, "map_zoom_out")
+	_minimap_ctrl_row.add_child(map_out_btn)
+
+	var map_in_btn := _make_button("+", Vector2(48, 48))
+	_register_button(map_in_btn, func():
+		if minimap != null:
+			var r: float = minimap.zoom_in()
+			show_toast("Map radius: %dm" % int(round(r)), 1.5)
+	, "map_zoom_in")
+	_minimap_ctrl_row.add_child(map_in_btn)
+
+	_minimap_orient_btn = _make_button("N", Vector2(48, 48))
+	_register_button(_minimap_orient_btn, func():
+		if minimap != null:
+			var hu: bool = minimap.toggle_orientation()
+			_minimap_orient_btn.text = "H" if hu else "N"
+			show_toast("Minimap: Heading-Up" if hu else "Minimap: North-Up", 1.8)
+	, "map_orient")
+	_minimap_ctrl_row.add_child(_minimap_orient_btn)
+
+	var map_min_btn := _make_button("×", Vector2(48, 48))
+	_register_button(map_min_btn, _toggle_minimap, "map_min")
+	_minimap_ctrl_row.add_child(map_min_btn)
+
+	_minimap_expand_btn = _make_button("Map", Vector2(60, 48))
+	_minimap_expand_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_minimap_expand_btn.offset_left = -72
+	_minimap_expand_btn.offset_right = -12
+	_minimap_expand_btn.offset_top = 68
+	_minimap_expand_btn.offset_bottom = 116
+	_minimap_expand_btn.visible = false
+	_register_button(_minimap_expand_btn, _toggle_minimap, "map_expand")
+	root.add_child(_minimap_expand_btn)
 
 	# --- Center Crosshair (First-Person only) & Prompt ---
 	_crosshair = ColorRect.new()
@@ -648,6 +722,28 @@ func _toggle_perf_panel() -> void:
 	_show_full_perf = not _show_full_perf
 	_metrics_panel.visible = _show_full_perf
 	_fps_chip.visible = not _show_full_perf
+
+func _toggle_minimap() -> void:
+	_minimap_minimized = not _minimap_minimized
+	if _minimap_box != null:
+		_minimap_box.visible = not _minimap_minimized
+	if _minimap_expand_btn != null:
+		_minimap_expand_btn.visible = _minimap_minimized
+
+func setup_minimap(layout: WorldLayout) -> void:
+	if minimap != null:
+		minimap.setup(layout, 148.0)
+
+func update_minimap(
+	player_xz: Vector2,
+	player_yaw: float,
+	car_xz: Vector2,
+	car_yaw: float,
+	in_vehicle: bool,
+	campfire_lit: bool
+) -> void:
+	if minimap != null and not _minimap_minimized:
+		minimap.update_state(player_xz, player_yaw, car_xz, car_yaw, in_vehicle, campfire_lit)
 
 func set_camera_mode(is_fp: bool) -> void:
 	_is_fp_saved = is_fp
