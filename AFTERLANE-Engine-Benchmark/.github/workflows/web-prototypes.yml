@@ -1,0 +1,94 @@
+name: Build Web Prototypes
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "threejs/**"
+      - "babylonjs/**"
+      - ".github/workflows/web-prototypes.yml"
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - "threejs/**"
+      - "babylonjs/**"
+      - ".github/workflows/web-prototypes.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-threejs:
+    name: Three.js (TypeScript + Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: threejs
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: threejs/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Report bundle size
+        run: du -sh dist && find dist -type f -exec ls -lh {} +
+
+      - name: Upload Three.js web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: threejs-dist
+          path: threejs/dist
+          if-no-files-found: error
+          retention-days: 14
+
+  build-babylonjs:
+    name: Babylon.js (TypeScript + Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: babylonjs
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: babylonjs/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Report bundle size
+        run: du -sh dist && find dist -type f -exec ls -lh {} +
+
+      - name: Upload Babylon.js web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: babylonjs-dist
+          path: babylonjs/dist
+          if-no-files-found: error
+          retention-days: 14

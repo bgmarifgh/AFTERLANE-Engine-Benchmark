@@ -1,0 +1,6 @@
+{
+  "name": "AFTERLANE",
+  "description": "Master game design foundation and technical architecture specification for AFTERLANE, an Android-first persistent open-world survival game.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

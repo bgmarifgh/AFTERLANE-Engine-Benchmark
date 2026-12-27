@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+.npm/
+
+# Build outputs
+dist/
+dist-ssr/
+*.local
+build/
+export/
+*.apk
+*.aab
+*.pck
+*.zip
+*.tpz
+
+# Godot generated cache/imports
+godot/.godot/
+godot/android/
+godot/override.cfg
+
+# Logs & local benchmark dumps
+*.log
+npm-debug.log*
+benchmark-results/*.json
+
+# Keystores & secrets (NEVER commit)
+*.keystore
+*.jks
+*.p12
+*.env
+.env.*
+
+# Editor / OS metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
