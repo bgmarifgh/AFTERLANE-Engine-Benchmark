@@ -1,0 +1,106 @@
+# AFTERLANE — Phase 3 Godot 4.4.1 Optimization & Vertical Slice Report
+
+> **Important Status Notice:** All optimizations below have been implemented and statically checked in code, **NOT** physically benchmarked on the Redmi Note 7 Pro yet. No FPS gain is claimed until real-device telemetry JSON runs are recorded.
+
+---
+
+## 1. Reference Device & Previous Physical-Device Baseline
+
+- **Device:** Redmi Note 7 Pro (Snapdragon 675, Adreno 612, Android 10, ARM64, ~5.5 GiB RAM)
+- **Renderer:** Godot `4.4.1-stable` Compatibility (`gl_compatibility` / OpenGL ES 3.0)
+- **Target:** Stable **30 FPS** minimum (`33.3 ms` frame budget), stretch goal **40–60 FPS** where achievable
+
+| Metric | Previous Physical Baseline (User-Reported) | Phase 3 Status |
+|---|---|---|
+| Average FPS | ~24 FPS | **Pending physical test** |
+| 1% Low FPS | ~18.4 FPS | **Pending physical test** |
+| P50 Frame Time | ~38.9 ms | **Pending physical test** |
+| P95 Frame Time | ~50.0 ms | **Pending physical test** |
+| P99 Frame Time | ~54.4 ms | **Pending physical test** |
+
+---
+
+## 2. Bottlenecks Identified in Previous `godot/` Benchmark
+
+1. **Full FHD+ 3D Render Resolution (`scaling_3d/scale = 1.0`):** Rendering lit PBR, shadows, fog, and filmic tonemapping at native `2340×1080` (~2.53 M pixels/frame) saturates Adreno 612 tile fill-rate and memory bandwidth.
+2. **No Frustum Culling Across Giant Single `MultiMeshInstance3D` Nodes:** All 500 tree trunks, 500 canopies, and 100 rocks lived in 3 world-spanning (`256 m × 256 m`) MultiMesh nodes. Each single giant AABB defeated frustum culling, forcing Adreno 612 to transform and shade off-screen trees/rocks in both main and shadow passes.
+3. **50 Separate `MeshInstance3D` Target Nodes (+ Shadow Casters):** Every collectible target box issued its own main draw call and shadow draw call (up to ~100 draw calls) plus per-frame rotation over all 50 nodes.
+4. **14 Separate Building `MeshInstance3D` Meshes & Unique Materials:** Every concrete wall, slab, roof, and crate instantiated its own `StandardMaterial3D` (~12 material binds + ~24 main/shadow draw calls).
+5. **Oversized Shadow Pass & 5-Tap PCF Filtering:** `directional_shadow_max_distance = 140 m` at `1024×1024` with `soft_shadow_filter_quality = 1` (5-tap PCF) plus ground and rock shadow casting caused heavy fragment ALU and wasted shadow-pass vertex work.
+6. **Expensive PBR BRDF & Per-Layer Tree Draw Calls:** Separate trunk + canopy `MultiMesh` layers doubled draw calls and vertex binds; default Burley diffuse + GGX specular ran on 100% matte bark/foliage/rocks/terrain.
+7. **Per-Frame GDScript Allocation & Boxed Sorting:** `_frame_ring.slice()` + element-by-element copy into `Array[float]` every 0.25 s, plus unreserved `_recorded_frames.append()` calls created avoidable CPU/memory overhead.
+8. **Slow Cold-Start Procedural Texture Loop:** `65,536` GDScript `img.set_pixel()` calls in `_make_grid_texture()` slowed startup.
+9. **Linear O(600) Collision Scan Every Frame:** `world_layout.gd` checked every tree and rock against the player every tick.
+10. **Unthrottled Day/Night Uniform Churn & Default 60 Hz Physics:** Environment and sun properties updated every frame; physics ticked at 60 Hz despite deterministic non-rigidbody collision.
+
+---
+
+## 3. Optimizations Applied (Expected Effect — Unverified Until Device Run)
+
+| Optimization | File(s) | Expected Effect |
+|---|---|---|
+| **3D resolution scaling (`0.70` / `0.80` default / `1.00`)** with bilinear filter, keeping 2D HUD crisp native resolution | `project.godot`, `main.gd` | **High** — `0.80` cuts 3D pixel fill count by **36%**; `0.70` cuts by **51%** on Adreno 612 |
+| **`4×4` spatially chunked `MultiMeshInstance3D` (64 m chunks)** with chunk-local transforms & tight AABBs | `world_layout.gd`, `main.gd` | **High** — enables real frustum culling of off-screen forest/rocks in both main and shadow passes |
+| **2-level procedural LOD (`LOD0` / `LOD1`) + distance culling**, toggled at 4 Hz (zero alpha dither fade) | `mesh_factory.gd`, `main.gd` | **Medium–High** — far trees drop from 2-tier 6-sided pine to 4-sided silhouette; far chunks hidden completely |
+| **Merged single-mesh trees (trunk + canopy)** with vertex colors | `mesh_factory.gd` | **Medium** — halves tree `MultiMesh` layers (2 → 1 per chunk) and material binds |
+| **Merged abandoned shelter mesh** (1 draw call main + 1 shadow) | `mesh_factory.gd` | **Medium** — cuts ~24 building draw calls and ~12 materials down to **2 draw calls** |
+| **Single `MultiMeshInstance3D` for all 50 pickups** (`use_colors = true`, `cast_shadow = OFF`) + 1 floating beacon | `main.gd`, `mesh_factory.gd` | **High** — cuts ~50–100 draw calls down to **1 draw call** (O(1) hide on pickup) |
+| **Shared matte vertex-color `StandardMaterial3D`** (`DIFFUSE_LAMBERT`, `SPECULAR_DISABLED`) | `mesh_factory.gd` | **Medium** — eliminates GGX specular math & minimizes shader/uniform state switches on ES 3.0 |
+| **Shadow pass tuning**: hard 1-tap shadows (`soft_shadow_filter_quality = 0`), `512 px` @ `52 m` default (`Bal`), `OFF` in `Low`, `1024 px` @ `85 m` in `High`; ground, rocks & pickups never cast shadows; shadow casting enabled only on nearby tree chunks | `project.godot`, `main.gd` | **High** — cuts shadow-pass vertices & fragment PCF fetches drastically while keeping sharper nearby shadows |
+| **Camera `far = 165 m` (`Bal`)**, `135 m` (`Low`), `200 m` (`High`), matched to fog | `main.gd` | **Low–Medium** — reduces distant overdraw & tightens depth precision |
+| **Removed 65k-pixel `set_pixel()` boot texture loop** in favor of vertex-colored terrain `ArrayMesh` | `mesh_factory.gd` | **Medium (load time)** — eliminates startup stall and ground texture fetches |
+| **Allocation-free `TelemetryRecorder`** (`PackedFloat32Array` native `.sort()`, pre-sized 72k recording buffer) | `telemetry.gd` | **Low–Medium (P95/P99)** — removes periodic GDScript `Array[float]` copy/sort spikes |
+| **`8×8` spatial hash collision grid** (`32 m` cells) | `world_layout.gd` | **Low (CPU)** — player checks only nearby cells instead of all 600 props |
+| **Throttled `10 Hz` day/night updates**, `physics_ticks_per_second = 30`, `anisotropic_filtering_level = 0`, `msaa_3d = 0` | `project.godot`, `main.gd` | **Low** — reduces CPU wakeups & redundant uniform updates |
+| **Delta clamping (`<= 0.1 s`)** for movement/survival while recording raw frame ms for telemetry | `main.gd` | **Stability** — prevents teleport/death after Android background pause |
+
+### Live Quality Presets (Cycle with `Qual` button or `Q` key)
+
+| Preset | 3D Scale | Shadows | Tree LOD0 / LOD1 | Rock LOD0 / Max | Cam Far | Tonemapper |
+|---|---:|---|---|---|---|---|
+| **Low** | `70%` | `OFF` | `30 m` / `78 m` | `28 m` / `54 m` | `135 m` | Linear |
+| **Bal** *(default)* | `80%` | `512 px` @ `52 m` (hard) | `42 m` / `108 m` | `34 m` / `72 m` | `165 m` | Filmic |
+| **High** | `100%` | `1024 px` @ `85 m` (hard) | `56 m` / `145 m` | `48 m` / `105 m` | `200 m` | Filmic |
+
+---
+
+## 4. Phase 3 Survival Vertical Slice Features
+
+Strictly local single-session prototype (no multiplayer, auth, backend, or fake persistence):
+
+- **Outdoor environment (`256 m × 256 m`, seed `133742`):** Rolling terrain heightfield with a flat clearing, cracked abandoned roadside lane, 500 chunked trees (deterministic scale & foliage tint), 100 chunked rocks, 1 abandoned concrete shelter with doorway/window/workbench, and 1 interactive campfire pad outside the doorway.
+- **Switchable First-Person & Third-Person camera (`TP Cam / FP Cam` or `V`/`C`):**
+  - TP: smooth orbit spring-arm clamped above terrain and pulled inside walls.
+  - FP: eye-level camera with subtle head-bob, center crosshair, player mesh set to `SHADOWS_ONLY` so shadow remains grounded without clipping.
+- **Movement & survival controls (`>=48×48` touch targets):** Multi-touch virtual joystick, right-side camera drag, **Sprint** (uses Stamina), **Jump** (`Space`), **Interact** (`E`), **Bag** drawer (`Wood`, `Scrap`, usable `Ration +28 FD`, `Water +32 WT`, `Medkit +30 HP`).
+- **50 scavengable pickups:** Wood Scrap, Salvage Metal, Ration Pack, Water Canteen, Medkit (batched in 1 `MultiMeshInstance3D`), plus campfire lighting (`-1 Wood`) with gentle unshadowed `OmniLight3D` & warmth HP recovery.
+- **Preserved automatic `120 s` day/night cycle** with `Day N · HH:MM · Phase` indicator and `Sky:ON/OFF` toggle.
+- **Telemetry overlay & JSON export (`Perf` toggle, `2m Run`, `JSON`):** Live Avg FPS, 1% Low FPS (mean of slowest 1% frames), current ms, `33.3 ms` budget bar, P50/P95/P99, Static/Peak RAM, Draw calls, Primitives, Visible trees, LOD0/LOD1/Shadow chunk counts, active preset/scale/shadow/camera mode, GPU adapter (`Adreno (TM) 612`), and JSON export to `user://afterlane_slice_<unix>.json`.
+
+---
+
+## 5. Known Limitations
+
+- Procedural primitive geometry only (no PBR textures, animations, sound, or foliage wind yet).
+- No save/load persistence, multiplayer, networking, vehicles, shelter building, or NPCs (by design for Phase 3).
+- Godot `4.4.1` is **not** installed in this authoring container, so full GDScript compilation and APK export run in GitHub Actions (`.github/workflows/godot-build.yml`).
+- Terrain collision uses fast analytical `sample_height(x, z)` + `8×8` spatial-hash circle/AABB checks rather than Godot Jolt/PhysicsServer3D colliders (great for slice performance; real physics bodies can be evaluated when adding vehicles/loose objects in later phases).
+
+---
+
+## 6. Exact Next Physical-Device Testing Instructions (Redmi Note 7 Pro)
+
+1. Push the updated repository to `main` on `bgmarifgh/AFTERLANE-Engine-Benchmark`.
+2. On your phone browser, open **Actions → Build Godot 4 Android Debug APK** and wait for the job to complete (or trigger **Run workflow**).
+3. Open the completed run summary to verify:
+   - All `scripts/*.gd` checks passed.
+   - `apksigner verify` succeeded.
+   - Exact APK size, SHA-256, and `arm64-v8a` ABI in `apk-build-info.txt`.
+4. Download the **`godot-android-debug-apk`** artifact zip, extract `afterlane-godot-debug.apk`, and install on your Redmi Note 7 Pro (Android 10).
+5. Close background apps, fix brightness at `50%`, keep landscape orientation, and cool the device between runs.
+6. Test **all three presets** (`Bal` first, then `Low`, then `High`):
+   - Test both **Third-Person (`TP`)** and **First-Person (`FP`)** cameras.
+   - Walk inside the shelter, collect pickups, open **Bag** and consume a Ration/Water, light the **Campfire** outside the doorway, watch the **Day/Night cycle**.
+   - Tap **`2m Run`** to execute the 2-minute warm-up (`W 1:59`) followed by the 5-minute recorded pass (`R 4:59`).
+   - Tap **`JSON`** at the end to save `user://afterlane_slice_<unix>.json` (or screenshot the full `Perf` telemetry panel!).
+7. Share the numbers (Avg FPS, 1% Low, P50/P95/P99, Draw calls, Prims, Mem, Temp) for `Bal`, `Low`, and `High` so we can record verified evidence in `docs/DECISION_LOG.md` before moving to Phase 4.

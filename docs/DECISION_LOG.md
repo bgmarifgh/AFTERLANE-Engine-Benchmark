@@ -34,4 +34,17 @@ No engine has been selected as the winner for AFTERLANE. This log exists strictl
 ### Entry 001 — Benchmark Scaffold Created
 - **Status:** Open / No Winner Selected.
 - **Fact:** Initial equivalent benchmark scenes created for Godot 4, Three.js, and Babylon.js using procedural primitive geometry and deterministic seed `133742`.
-- **Evidence Available:** Web prototype TypeScript compilation and Vite production builds only (see repository README / CI logs). **Zero Android physical-device metrics exist yet.**
+- **Evidence Available:** Web prototype TypeScript compilation and Vite production builds only (see repository README / CI logs). **Zero Android physical-device metrics existed at scaffold time.**
+
+### Entry 002 — Phase 3 Direction: Godot 4.4.1 Optimization & Survival Vertical Slice
+- **Status:** Active implementation (Phase 3 physical-device validation **pending**).
+- **Direction:** Proceed with **Godot `4.4.1-stable` (`gl_compatibility`)** for Phase 3 optimization and survival vertical slice, preserving the Three.js and Babylon.js benchmark projects untouched.
+- **Previous Godot Physical Baseline (User-Reported, Redmi Note 7 Pro / Android 10 / Adreno 612):**
+  - Average FPS: `~24 FPS`
+  - 1% Low FPS: `~18.4 FPS`
+  - P50 Frame Time: `~38.9 ms`
+  - P95 Frame Time: `~50.0 ms`
+  - P99 Frame Time: `~54.4 ms`
+- **Phase 3 Target:** Stable **30 FPS** minimum (`33.3 ms`), stretch goal 40–60 FPS where achievable.
+- **Phase 3 Evidence Available:** Static code/workflow checks only (`docs/GODOT_OPTIMIZATION_REPORT.md`). **Zero Phase 3 APK or physical-device FPS numbers exist yet.**
+

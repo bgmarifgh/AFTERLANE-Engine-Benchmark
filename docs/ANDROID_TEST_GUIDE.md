@@ -10,12 +10,13 @@ Target device: **Redmi Note 7 Pro (Snapdragon 675 / Adreno 612 / Android 10 / AR
 
 ### Option A — Build via GitHub Actions (Recommended for Phone-Only)
 1. Push this repository to GitHub (`bgmarifgh/AFTERLANE-Engine-Benchmark`).
-2. Open the repo in your mobile browser → **Actions** tab → **Build Godot 4 Android Benchmark** → **Run workflow**.
-3. Wait for the workflow to finish (if it fails, read the exact failing step log — do **not** treat a failed workflow as a valid APK).
-4. Download the **`godot-android-debug-apk`** artifact (zip) → extract `afterlane-benchmark-godot-debug.apk`.
+2. Open the repo in your mobile browser → **Actions** tab → **Build Godot 4 Android Debug APK** → **Run workflow**.
+3. Wait for the workflow to finish (it runs GDScript `--check-only` validation, exports the APK, verifies the signature with `apksigner`, and prints APK size/SHA-256/`aapt2` metadata in the run summary).
+4. Download the **`godot-android-debug-apk`** artifact (zip) → extract `afterlane-godot-debug.apk` (also contains `apk-build-info.txt` and `export.log`).
 5. Allow installing unknown apps for your browser/file manager on Android 10 and install the APK.
 6. Note the APK size from Android *App Info → Storage*.
-7. Run the test following [`BENCHMARK_PROTOCOL.md`](BENCHMARK_PROTOCOL.md).
+7. Run the Phase 3 tests following [`GODOT_OPTIMIZATION_REPORT.md`](GODOT_OPTIMIZATION_REPORT.md) and [`BENCHMARK_PROTOCOL.md`](BENCHMARK_PROTOCOL.md).
+
 
 ### Option B — Local Desktop Setup (If You Ever Use a PC)
 - Install **Godot `4.4.1-stable`**.

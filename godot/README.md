@@ -1,29 +1,24 @@
-# Godot 4 Benchmark Prototype
+# Godot 4 Survival Vertical Slice (Phase 3)
 
 - **Target Engine:** Godot `4.4.1-stable`
 - **Renderer:** Compatibility (`gl_compatibility` / OpenGL ES 3.0)
 - **Language:** GDScript
-- **Instancing:** `MultiMeshInstance3D` (500 tree trunks, 500 tree canopies, 100 rocks)
-- **Status:** **Scaffolded only — NOT yet built or physically tested on Redmi Note 7 Pro (Adreno 612, Android 10).**
+- **Architecture:** `4×4` spatially chunked `MultiMeshInstance3D` (LOD0/LOD1 + shadow chunking), merged vertex-colored building & terrain meshes, batched 50-pickup `MultiMeshInstance3D`, `8×8` spatial-hash collision, allocation-free `TelemetryRecorder`
+- **Status:** **Code & CI workflow updated — NOT yet built in GitHub Actions or physically tested on Redmi Note 7 Pro (Adreno 612, Android 10) for Phase 3.**
 
-> **Do not claim Adreno 612 / Android 10 compatibility until physical device logs are recorded in `../docs/DECISION_LOG.md`.**
+See [`../docs/GODOT_OPTIMIZATION_REPORT.md`](../docs/GODOT_OPTIMIZATION_REPORT.md) for the complete bottleneck analysis, optimizations, presets, and test instructions.
 
-## Setup Requirements (Official Toolchain)
-- **Godot Editor / Headless Binary:** `4.4.1-stable` from `https://github.com/godotengine/godot/releases/tag/4.4.1-stable`
-- **Export Templates:** `Godot_v4.4.1-stable_export_templates.tpz`
-- **JDK:** OpenJDK / Temurin **17**
-- **Android SDK / NDK:**
-  ```bash
-  sdkmanager \
-    "platform-tools" \
-    "platforms;android-34" \
-    "build-tools;34.0.0" \
-    "ndk;23.2.8568313" \
-    "cmake;3.10.2.4988404"
-  ```
+## Vertical Slice Controls (Phone & Desktop)
+- **Move:** Bottom-left touch joystick (`WASD` / Arrow keys)
+- **Look:** Drag right side of screen (left-mouse drag)
+- **Switch Camera:** `TP Cam` / `FP Cam` button (`V` or `C`)
+- **Jump:** `Jump` button (`Space`)
+- **Sprint:** `Sprint` toggle (`Shift`)
+- **Interact:** `Interact` button (`E`) — scavenge 50 supplies or light/extinguish campfire
+- **Inventory:** `Bag` drawer — view Wood/Scrap & use Ration, Water, or Medkit
+- **Quality Presets:** `Qual:Low / Bal / High` button (`Q`) — default is `Bal` (`80%` 3D scale, `512 px` hard shadows @ `52 m`)
+- **Day/Night Toggle:** `Sky:ON / OFF` (`P`) — `120 s` full cycle
+- **Telemetry:** `Perf` toggles full metrics panel vs compact FPS chip; `2m Run` starts 2m warm-up → 5m record; `JSON` exports `user://afterlane_slice_<unix>.json`
 
 ## Building on a Phone (GitHub Actions)
-Use `.github/workflows/godot-build.yml` from the repository **Actions** tab. It downloads official Godot binaries and export templates, creates an ephemeral **debug keystore** on the runner (never embeds private secrets), and uploads `godot-android-debug-apk`.
-
-## Exported Benchmark Data
-Press **Export JSON** inside the running prototype to write a measured frame-time report to `user://benchmark_run_<unix>.json`.
+Run **Actions → Build Godot 4 Android Debug APK** (`.github/workflows/godot-build.yml`). It validates all GDScript files via `--check-only`, exports `afterlane-godot-debug.apk` (ARM64), verifies the signature and metadata with `apksigner` / `aapt2`, and uploads **`godot-android-debug-apk`** with `export.log` and `apk-build-info.txt`.

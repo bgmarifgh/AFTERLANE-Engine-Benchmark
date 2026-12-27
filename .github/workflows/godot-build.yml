@@ -1,6 +1,6 @@
-name: Build Godot 4 Android Benchmark
+name: Build Godot 4 Android Debug APK
 
-# NOTE: This workflow builds an UNSIGNED/DEBUG-SIGNED benchmark APK only.
+# NOTE: Builds a DEBUG-SIGNED ARM64 APK only for the AFTERLANE Phase 3 vertical slice.
 # It NEVER embeds private release keystores or credentials.
 # It is strictly a CI build job — never a persistent game server.
 
@@ -20,14 +20,14 @@ env:
   GODOT_STATUS: "stable"
   ANDROID_PLATFORM: "platforms;android-34"
   ANDROID_BUILD_TOOLS: "build-tools;34.0.0"
-  ANDROID_NDK: "ndk;23.2.8568313"
-  ANDROID_CMAKE: "cmake;3.10.2.4988404"
+  EXPORT_PRESET: "Android Debug"
+  APK_NAME: "afterlane-godot-debug.apk"
 
 jobs:
   build-android-debug:
     name: Godot 4.4.1 Android Debug APK (ARM64)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -39,10 +39,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK & required packages
+      - name: Set up Android SDK packages (prebuilt template export)
         uses: android-actions/setup-android@v3
         with:
-          packages: "${{ env.ANDROID_PLATFORM }} ${{ env.ANDROID_BUILD_TOOLS }} ${{ env.ANDROID_NDK }} ${{ env.ANDROID_CMAKE }} platform-tools"
+          packages: "${{ env.ANDROID_PLATFORM }} ${{ env.ANDROID_BUILD_TOOLS }} platform-tools"
 
       - name: Cache Godot binary and export templates
         id: cache-godot
@@ -102,22 +102,64 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
+      - name: Import project and validate GDScript files
+        working-directory: godot
+        run: |
+          set -euo pipefail
+          godot --headless --path . --import --quit
+          for script in scripts/*.gd; do
+            echo "Checking ${script}..."
+            godot --headless --path . --check-only --script "res://${script}"
+          done
+
       - name: Export Android Debug APK
         working-directory: godot
         run: |
           set -euo pipefail
           mkdir -p build
-          # Pre-import project resources cleanly before export
-          godot --headless --path . --import --quit
-          # Fail job strictly if export fails or APK is missing
-          godot --headless --path . --export-debug "Android Benchmark" "build/afterlane-benchmark-godot-debug.apk"
-          test -s "build/afterlane-benchmark-godot-debug.apk"
-          ls -lh "build/afterlane-benchmark-godot-debug.apk"
+          godot --headless --path . --export-debug "${EXPORT_PRESET}" "build/${APK_NAME}" 2>&1 | tee build/export.log
+          test -s "build/${APK_NAME}"
+
+      - name: Verify APK signature and write artifact summary
+        working-directory: godot
+        run: |
+          set -euo pipefail
+          APK="build/${APK_NAME}"
+          BT="${ANDROID_HOME}/build-tools/34.0.0"
+          SIZE_BYTES=$(stat -c%s "${APK}")
+          SIZE_HUMAN=$(ls -lh "${APK}" | awk '{print $5}')
+          SHA256=$(sha256sum "${APK}" | awk '{print $1}')
+
+          {
+            echo "### AFTERLANE Godot 4.4.1 Debug APK"
+            echo ""
+            echo "- **File:** \`${APK_NAME}\`"
+            echo "- **Size:** ${SIZE_HUMAN} (${SIZE_BYTES} bytes)"
+            echo "- **SHA-256:** \`${SHA256}\`"
+            echo "- **Preset:** \`${EXPORT_PRESET}\` (ARM64 \`arm64-v8a\`, \`gl_compatibility\`)"
+            echo "- **Commit:** \`${GITHUB_SHA}\`"
+            echo ""
+            if [ -x "${BT}/apksigner" ]; then
+              echo "#### Signature Verification"
+              echo '```text'
+              "${BT}/apksigner" verify --verbose "${APK}"
+              echo '```'
+            fi
+            if [ -x "${BT}/aapt2" ]; then
+              echo "#### APK Metadata (aapt2)"
+              echo '```text'
+              "${BT}/aapt2" dump badging "${APK}" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:|uses-permission:)" || true
+              echo '```'
+            fi
+          } | tee build/apk-build-info.txt >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload Godot Android Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: godot-android-debug-apk
-          path: godot/build/afterlane-benchmark-godot-debug.apk
+          path: |
+            godot/build/${{ env.APK_NAME }}
+            godot/build/apk-build-info.txt
+            godot/build/export.log
           if-no-files-found: error
           retention-days: 14

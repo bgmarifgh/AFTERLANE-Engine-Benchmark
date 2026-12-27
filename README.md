@@ -46,7 +46,7 @@ See [`shared-assets/README.md`](shared-assets/README.md) for the exact parity sp
 
 | Candidate | Scaffolded | Local Build Verified | Physical Redmi Note 7 Pro Test |
 |---|---|---|---|
-| **Godot 4 (`godot/`)** | Yes | **NO** — Godot/templates not installed in authoring environment | **NOT TESTED** |
+| **Godot 4 (`godot/`)** | Yes (**Phase 3 slice**) | **CI Ready** — Godot not installed in container; build via GitHub Actions | Baseline `~24 FPS` (user-reported); **Phase 3 NOT TESTED** |
 | **Three.js (`threejs/`)** | Yes | **PASS** (`tsc --noEmit` + `vite build`, `dist/` = `551 KB` / `~144 kB` gzip main JS) | **NOT TESTED** |
 | **Babylon.js (`babylonjs/`)** | Yes | **PASS** (`tsc --noEmit` + `vite build`, `dist/` = `1.8 MB` total w/ shader chunks) | **NOT TESTED** |
 
@@ -67,7 +67,8 @@ AFTERLANE-Engine-Benchmark/
 ├── docs/
 │   ├── BENCHMARK_PROTOCOL.md
 │   ├── DECISION_LOG.md
-│   └── ANDROID_TEST_GUIDE.md
+│   ├── ANDROID_TEST_GUIDE.md
+│   └── GODOT_OPTIMIZATION_REPORT.md
 ├── shared-assets/
 │   └── README.md
 ├── godot/                   # Godot 4.x GDScript native Android benchmark
