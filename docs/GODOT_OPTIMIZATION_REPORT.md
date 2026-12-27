@@ -104,3 +104,37 @@ Strictly local single-session prototype (no multiplayer, auth, backend, or fake 
    - Tap **`2m Run`** to execute the 2-minute warm-up (`W 1:59`) followed by the 5-minute recorded pass (`R 4:59`).
    - Tap **`JSON`** at the end to save `user://afterlane_slice_<unix>.json` (or screenshot the full `Perf` telemetry panel!).
 7. Share the numbers (Avg FPS, 1% Low, P50/P95/P99, Draw calls, Prims, Mem, Temp) for `Bal`, `Low`, and `High` so we can record verified evidence in `docs/DECISION_LOG.md` before moving to Phase 4.
+
+---
+
+## 7. v0.3 Update — Human Character Overhaul & Android Touch Fix
+
+### User-Reported v0.2.0 Physical Baseline (Redmi Note 7 Pro, Android 10)
+- **Average FPS:** `43.8 FPS`
+- **1% Low FPS:** `41.2 FPS`
+- **Static Memory:** `29.6 MiB`
+- **Draw Calls:** `70`
+- **Reported Bug:** Joystick worked; **all HUD buttons did nothing on Android touch**.
+
+### Android Touch Root Cause & Fix
+1. **Root cause 1 (all taps dead):** `godot/project.godot` explicitly set `pointing/emulate_mouse_from_touch=false`. Godot 4 `Button` controls rely on emulated `InputEventMouseButton` events; only the joystick worked because `survival_hud.gd._unhandled_input()` read raw `InputEventScreenTouch`/`InputEventScreenDrag` directly.
+2. **Root cause 2 (simultaneous multi-touch):** Godot's mouse emulation only tracks one pointer at a time, so holding the joystick (finger 0) while tapping action buttons (finger 1) still fails with mouse emulation alone.
+3. **Fix applied:**
+   - Set `pointing/emulate_mouse_from_touch=true` in `godot/project.godot`.
+   - Registered all 15 HUD buttons in `survival_hud.gd` with raw `InputEventScreenTouch` hit-testing in `_input()` (using `get_global_transform_with_canvas().affine_inverse()`, `+6 px` comfort padding, `is_visible_in_tree()` checks, and `get_viewport().set_input_as_handled()`).
+   - Set `BaseButton.ACTION_MODE_BUTTON_PRESS` and separate touch/mouse suppression (`650 ms` touch emulation guard + `120 ms` debounce) so holding a toggle button never double-fires on release.
+   - Set `mouse_filter = Control.MOUSE_FILTER_IGNORE` explicitly on container rows (`top_bar`, `bag_col`, `use_row`, `row_top`, `row_bot`).
+
+### Human Character Asset & Optimization (`godot/assets/characters/survivor.glb`)
+- **Source & License:** Grab3D *Hiker* (`CC0 1.0 Universal` — public domain, verified; see `godot/assets/characters/ATTRIBUTION.md`).
+- **Optimization (`@gltf-transform/cli` + `meshoptimizer`, uncompressed glTF 2.0, zero Draco):**
+  - Mesh: `300,000` tris (`14.52 MB`) → **`14,999` tris** (`15,601` verts, `u16` indices, 1 mesh, 1 material).
+  - Textures: `2048×2048` → **`1024×1024` albedo** (`183.7 KB`), **`512×512` normal** (`28.2 KB`), **`512×512` metallic-roughness** (`45.8 KB`). Total GLB: **`1.21 MB`**.
+  - Rig & animations: `24` bones; embedded `walk` (`1.0 s`) and `run` (`0.625 s`) plus runtime-synthesized `idle` (`3.2 s` breathing), `jump` (`0.55 s`), and `land` (`0.28 s`) in `scripts/player_character.gd`.
+- **Expected Performance Impact (Unverified Until Device Run):**
+  - Adds **1 skinned mesh draw call** (+1 shadow draw in `Bal`/`High`), ~15k extra triangles, and `~8.4 MiB` estimated uncompressed VRAM for textures (smaller once ETC2/ASTC imported).
+  - Adds **1 small unshadowed `OmniLight3D`** (`omni_range = 3.8 m`, disabled on `Low`) for subtle face/clothing fill.
+  - Expected to stay comfortably above the **30 FPS** minimum target on Adreno 612 from the `43.8 FPS` v0.2.0 baseline, **pending physical-device confirmation**.
+
+> **Verification Status:** Godot `4.4.1` is not installed locally in this authoring container, and **v0.3.0 has NOT been tested on a physical Redmi Note 7 Pro yet.** Build via GitHub Actions and re-record FPS/memory/draw-calls plus touch-button verification across both TP and FP views.
+

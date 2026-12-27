@@ -48,3 +48,15 @@ No engine has been selected as the winner for AFTERLANE. This log exists strictl
 - **Phase 3 Target:** Stable **30 FPS** minimum (`33.3 ms`), stretch goal 40–60 FPS where achievable.
 - **Phase 3 Evidence Available:** Static code/workflow checks only (`docs/GODOT_OPTIMIZATION_REPORT.md`). **Zero Phase 3 APK or physical-device FPS numbers exist yet.**
 
+### Entry 003 — v0.2.0 Physical Baseline & v0.3 Character + Touch Fix
+- **Status:** Active implementation (`v0.3.0` physical-device validation **pending**).
+- **v0.2.0 Physical Baseline (User-Reported, Redmi Note 7 Pro / Android 10 / Adreno 612):**
+  - Average FPS: `43.8 FPS`
+  - 1% Low FPS: `41.2 FPS`
+  - Memory: `29.6 MiB`
+  - Draw Calls: `70`
+  - Defect reported: Virtual joystick worked, **all HUD buttons ignored taps**.
+- **v0.3.0 Changes Implemented:**
+  - Replaced primitive block player with CC0 Grab3D *Hiker* rigged human (`14,999` tris, `24` bones, `1024×1024` albedo + `512×512` normal/ORM, `1.21 MB`) with `idle`/`walk`/`run`/`sprint`/`jump`/`land` animations, matching FP arms, subtle fill light, and skippable `3.2 s` spawn intro camera.
+  - Fixed Android touch input by enabling `pointing/emulate_mouse_from_touch=true` in `project.godot` and adding raw multi-touch `InputEventScreenTouch` button dispatching with hold-safe debounce in `survival_hud.gd` so buttons work simultaneously with the joystick.
+- **v0.3.0 Evidence Available:** Static source/GLB verification only. **NOT yet built in GitHub Actions or tested on physical Redmi Note 7 Pro.**

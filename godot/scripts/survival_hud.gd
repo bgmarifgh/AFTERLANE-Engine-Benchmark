@@ -13,6 +13,7 @@ signal export_json_pressed
 signal use_ration_pressed
 signal use_water_pressed
 signal use_medkit_pressed
+signal user_interacted
 
 var move_vector: Vector2 = Vector2.ZERO
 var sprint_active: bool = false
@@ -60,6 +61,15 @@ var _joy_knob: ColorRect
 var _drag_touch_id: int = -1
 var _drag_last: Vector2 = Vector2.ZERO
 
+# Multi-touch HUD button tracking (works alongside single-pointer emulation and joystick)
+const BTN_DEBOUNCE_MS: int = 120
+const TOUCH_EMU_SUPPRESS_MS: int = 650
+const BTN_TOUCH_PAD_PX: float = 6.0
+var _touch_buttons: Array[Dictionary] = []
+var _active_btn_touches: Dictionary = {} # touch_index: int -> entry: Dictionary
+var _last_btn_fire_ms: Dictionary = {}   # id: String -> int
+var _last_touch_fire_ms: Dictionary = {} # id: String -> int
+
 func _ready() -> void:
 	_build_ui()
 
@@ -77,11 +87,44 @@ func _make_button(text: String, min_size: Vector2 = Vector2(60, 48)) -> Button:
 	btn.text = text
 	btn.custom_minimum_size = min_size
 	btn.focus_mode = Control.FOCUS_NONE
+	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	btn.add_theme_font_size_override("font_size", 12)
 	btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.08, 0.11, 0.14, 0.80), Color(0.45, 0.50, 0.56, 0.55), 8, 6))
 	btn.add_theme_stylebox_override("pressed", _make_panel_style(Color(0.89, 0.60, 0.17, 0.45), Color(0.95, 0.72, 0.30, 0.90), 8, 6))
 	btn.add_theme_stylebox_override("hover", _make_panel_style(Color(0.14, 0.18, 0.22, 0.88), Color(0.75, 0.60, 0.35, 0.75), 8, 6))
 	return btn
+
+func _register_button(btn: Button, action: Callable, id: String) -> void:
+	var entry := {"btn": btn, "action": action, "id": id}
+	_touch_buttons.append(entry)
+	btn.pressed.connect(func(): _fire_button(entry, false))
+
+func _is_btn_touch_active(id: String) -> bool:
+	for k in _active_btn_touches.keys():
+		var active: Dictionary = _active_btn_touches[k]
+		if str(active["id"]) == id:
+			return true
+	return false
+
+func _fire_button(entry: Dictionary, from_touch: bool) -> void:
+	var id: String = str(entry["id"])
+	var now_ms: int = Time.get_ticks_msec()
+	if not from_touch:
+		if _is_btn_touch_active(id):
+			return
+		var last_touch_ms: int = int(_last_touch_fire_ms.get(id, -1000))
+		if now_ms - last_touch_ms < TOUCH_EMU_SUPPRESS_MS:
+			return
+	var prev_ms: int = int(_last_btn_fire_ms.get(id, -1000))
+	if now_ms - prev_ms < BTN_DEBOUNCE_MS:
+		return
+	_last_btn_fire_ms[id] = now_ms
+	if from_touch:
+		_last_touch_fire_ms[id] = now_ms
+	user_interacted.emit()
+	var action: Callable = entry["action"]
+	if action.is_valid():
+		action.call()
 
 func _make_stat_bar(parent: Control, label_txt: String, bar_color: Color, width: float = 132.0) -> ProgressBar:
 	var row := HBoxContainer.new()
@@ -131,7 +174,7 @@ func _build_ui() -> void:
 	_metrics_panel.add_child(mbox)
 
 	var mtitle := Label.new()
-	mtitle.text = "AFTERLANE v0.2 · GODOT 4.4.1 (GL Compat)"
+	mtitle.text = "AFTERLANE v0.3 · GODOT 4.4.1 (GL Compat)"
 	mtitle.add_theme_font_size_override("font_size", 11)
 	mtitle.modulate = Color(0.95, 0.72, 0.30)
 	mbox.add_child(mtitle)
@@ -206,26 +249,27 @@ func _build_ui() -> void:
 	top_bar.offset_bottom = 60
 	top_bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	top_bar.add_theme_constant_override("separation", 6)
+	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(top_bar)
 
 	_bench_btn = _make_button("2m Run", Vector2(72, 48))
-	_bench_btn.pressed.connect(func(): start_benchmark_pressed.emit())
+	_register_button(_bench_btn, func(): start_benchmark_pressed.emit(), "bench")
 	top_bar.add_child(_bench_btn)
 
 	var export_btn := _make_button("JSON", Vector2(56, 48))
-	export_btn.pressed.connect(func(): export_json_pressed.emit())
+	_register_button(export_btn, func(): export_json_pressed.emit(), "json")
 	top_bar.add_child(export_btn)
 
 	_qual_btn = _make_button("Qual:Bal", Vector2(76, 48))
-	_qual_btn.pressed.connect(func(): cycle_quality_pressed.emit())
+	_register_button(_qual_btn, func(): cycle_quality_pressed.emit(), "quality")
 	top_bar.add_child(_qual_btn)
 
 	_cycle_btn = _make_button("Sky:ON", Vector2(66, 48))
-	_cycle_btn.pressed.connect(func(): toggle_cycle_pressed.emit())
+	_register_button(_cycle_btn, func(): toggle_cycle_pressed.emit(), "sky")
 	top_bar.add_child(_cycle_btn)
 
 	var perf_btn := _make_button("Perf", Vector2(52, 48))
-	perf_btn.pressed.connect(_toggle_perf_panel)
+	_register_button(perf_btn, _toggle_perf_panel, "perf")
 	top_bar.add_child(perf_btn)
 
 	# --- Center Crosshair (First-Person only) & Prompt ---
@@ -308,6 +352,7 @@ func _build_ui() -> void:
 
 	var bag_col := VBoxContainer.new()
 	bag_col.add_theme_constant_override("separation", 6)
+	bag_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bag_panel.add_child(bag_col)
 
 	_bag_counts_label = Label.new()
@@ -318,18 +363,19 @@ func _build_ui() -> void:
 
 	var use_row := HBoxContainer.new()
 	use_row.add_theme_constant_override("separation", 6)
+	use_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bag_col.add_child(use_row)
 
 	_eat_btn = _make_button("Ration (1)", Vector2(88, 48))
-	_eat_btn.pressed.connect(func(): use_ration_pressed.emit())
+	_register_button(_eat_btn, func(): use_ration_pressed.emit(), "ration")
 	use_row.add_child(_eat_btn)
 
 	_drink_btn = _make_button("Water (1)", Vector2(88, 48))
-	_drink_btn.pressed.connect(func(): use_water_pressed.emit())
+	_register_button(_drink_btn, func(): use_water_pressed.emit(), "water")
 	use_row.add_child(_drink_btn)
 
 	_heal_btn = _make_button("Med (0)", Vector2(82, 48))
-	_heal_btn.pressed.connect(func(): use_medkit_pressed.emit())
+	_register_button(_heal_btn, func(): use_medkit_pressed.emit(), "medkit")
 	use_row.add_child(_heal_btn)
 
 	# --- Bottom-right: Two Compact Control Rows ---
@@ -341,25 +387,23 @@ func _build_ui() -> void:
 	row_top.offset_bottom = -78
 	row_top.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	row_top.add_theme_constant_override("separation", 6)
+	row_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(row_top)
 
 	_zoom_out_btn = _make_button("-", Vector2(48, 48))
-	_zoom_out_btn.pressed.connect(func(): zoom_delta.emit(1.6))
+	_register_button(_zoom_out_btn, func(): zoom_delta.emit(1.6), "zoom_out")
 	row_top.add_child(_zoom_out_btn)
 
 	_zoom_in_btn = _make_button("+", Vector2(48, 48))
-	_zoom_in_btn.pressed.connect(func(): zoom_delta.emit(-1.6))
+	_register_button(_zoom_in_btn, func(): zoom_delta.emit(-1.6), "zoom_in")
 	row_top.add_child(_zoom_in_btn)
 
 	_cam_btn = _make_button("TP Cam", Vector2(72, 48))
-	_cam_btn.pressed.connect(func(): toggle_camera_pressed.emit())
+	_register_button(_cam_btn, func(): toggle_camera_pressed.emit(), "cam_toggle")
 	row_top.add_child(_cam_btn)
 
 	var bag_btn := _make_button("Bag", Vector2(60, 48))
-	bag_btn.pressed.connect(func():
-		_bag_open = not _bag_open
-		_bag_panel.visible = _bag_open
-	)
+	_register_button(bag_btn, _toggle_bag, "bag")
 	row_top.add_child(bag_btn)
 
 	var row_bot := HBoxContainer.new()
@@ -370,20 +414,21 @@ func _build_ui() -> void:
 	row_bot.offset_bottom = -22
 	row_bot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	row_bot.add_theme_constant_override("separation", 8)
+	row_bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(row_bot)
 
 	_sprint_btn = _make_button("Sprint", Vector2(68, 48))
-	_sprint_btn.pressed.connect(_toggle_sprint)
+	_register_button(_sprint_btn, _toggle_sprint, "sprint")
 	row_bot.add_child(_sprint_btn)
 
 	var jump_btn := _make_button("Jump", Vector2(62, 48))
-	jump_btn.pressed.connect(func(): jump_pressed.emit())
+	_register_button(jump_btn, func(): jump_pressed.emit(), "jump")
 	row_bot.add_child(jump_btn)
 
 	_interact_btn = _make_button("Interact", Vector2(94, 48))
 	_interact_style = _make_panel_style(Color(0.10, 0.13, 0.16, 0.84), Color(0.50, 0.54, 0.58, 0.55), 8, 6)
 	_interact_btn.add_theme_stylebox_override("normal", _interact_style)
-	_interact_btn.pressed.connect(func(): interact_pressed.emit())
+	_register_button(_interact_btn, func(): interact_pressed.emit(), "interact")
 	row_bot.add_child(_interact_btn)
 
 func _process(delta: float) -> void:
@@ -395,6 +440,10 @@ func _process(delta: float) -> void:
 func _toggle_sprint() -> void:
 	sprint_active = not sprint_active
 	_sprint_btn.text = "Run*" if sprint_active else "Sprint"
+
+func _toggle_bag() -> void:
+	_bag_open = not _bag_open
+	_bag_panel.visible = _bag_open
 
 func _toggle_perf_panel() -> void:
 	_show_full_perf = not _show_full_perf
@@ -453,11 +502,50 @@ func update_metrics(full_text: String, avg_fps: float, frame_ms: float) -> void:
 	else:
 		_budget_fill.bg_color = Color(0.92, 0.35, 0.28)
 
+func _hit_test_button(screen_pos: Vector2) -> Dictionary:
+	for i in range(_touch_buttons.size() - 1, -1, -1):
+		var entry: Dictionary = _touch_buttons[i]
+		var btn: Button = entry["btn"]
+		if btn == null or not btn.is_visible_in_tree() or btn.disabled:
+			continue
+		var local_pos: Vector2 = btn.get_global_transform_with_canvas().affine_inverse() * screen_pos
+		if Rect2(Vector2.ZERO, btn.size).grow(BTN_TOUCH_PAD_PX).has_point(local_pos):
+			return entry
+	return {}
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			var hit: Dictionary = _hit_test_button(touch.position)
+			if not hit.is_empty():
+				var btn: Button = hit["btn"]
+				btn.modulate = Color(1.0, 0.88, 0.60)
+				_active_btn_touches[touch.index] = hit
+				_fire_button(hit, true)
+				get_viewport().set_input_as_handled()
+				return
+		else:
+			if _active_btn_touches.has(touch.index):
+				var entry: Dictionary = _active_btn_touches[touch.index]
+				var btn: Button = entry["btn"]
+				if btn != null:
+					btn.modulate = Color.WHITE
+				_active_btn_touches.erase(touch.index)
+				get_viewport().set_input_as_handled()
+				return
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if _active_btn_touches.has(drag.index):
+			get_viewport().set_input_as_handled()
+			return
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		var vp_size: Vector2 = get_viewport().get_visible_rect().size
 		if touch.pressed:
+			user_interacted.emit()
 			if touch.position.x < vp_size.x * 0.40 and touch.position.y > vp_size.y * 0.45 and _joy_touch_id == -1:
 				_joy_touch_id = touch.index
 				_joy_origin = touch.position
@@ -480,5 +568,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			move_vector = offset / _joy_radius
 			_joy_knob.position = Vector2(38, 38) + offset * 0.68
 		elif drag.index == _drag_touch_id:
+			user_interacted.emit()
 			camera_drag.emit(drag.position - _drag_last)
 			_drag_last = drag.position

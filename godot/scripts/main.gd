@@ -1,10 +1,16 @@
 extends Node3D
 
 const CYCLE_DURATION: float = 120.0
-const WALK_SPEED: float = 6.2
-const SPRINT_SPEED: float = 10.2
+const WALK_SPEED: float = 2.6
+const JOG_SPEED: float = 4.8
+const SPRINT_SPEED: float = 6.8
 const GRAVITY: float = 20.0
 const JUMP_VELOCITY: float = 7.4
+
+const INTRO_DURATION: float = 3.2
+const INTRO_START_YAW: float = PI - 0.58
+const INTRO_START_PITCH: float = 0.16 # ~9.2 deg hero angle
+const INTRO_START_DIST: float = 3.6
 
 const QUALITY_PRESETS: Array[Dictionary] = [
 	{
@@ -66,7 +72,8 @@ var _env: Environment
 var _sun: DirectionalLight3D
 var _camera: Camera3D
 var _player: Node3D
-var _player_mesh: MeshInstance3D
+var _player_char: PlayerCharacter
+var _char_fill_light: OmniLight3D
 
 var _tree_chunks_data: Array[Dictionary] = []
 var _rock_chunks_data: Array[Dictionary] = []
@@ -83,6 +90,8 @@ var _pitch: float = deg_to_rad(14.0)
 var _cam_dist: float = 7.8
 var _cam_mouse_drag: bool = false
 var _head_bob_t: float = 0.0
+var _intro_active: bool = true
+var _intro_timer: float = 0.0
 
 var _vel_y: float = 0.0
 var _grounded: bool = true
@@ -341,13 +350,21 @@ func _build_player() -> void:
 	var start_x: float = 0.0
 	var start_z: float = 11.2
 	_player.position = Vector3(start_x, WorldLayout.sample_height(start_x, start_z), start_z)
-
-	_player_mesh = MeshInstance3D.new()
-	_player_mesh.mesh = MeshFactory.build_player_mesh()
-	_player_mesh.material_override = _shared_mat
-	_player_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	_player.add_child(_player_mesh)
 	add_child(_player)
+
+	_player_char = PlayerCharacter.new()
+	_player_char.name = "Survivor"
+	_player.add_child(_player_char)
+
+	# Subtle unshadowed front-right fill light for clear face/clothing separation (disabled on Low preset)
+	_char_fill_light = OmniLight3D.new()
+	_char_fill_light.light_color = Color(0.86, 0.90, 0.96)
+	_char_fill_light.light_energy = 0.30
+	_char_fill_light.omni_range = 3.8
+	_char_fill_light.omni_attenuation = 1.6
+	_char_fill_light.shadow_enabled = false
+	_char_fill_light.position = Vector3(0.55, 1.85, -1.25)
+	_player.add_child(_char_fill_light)
 
 func _build_camera() -> void:
 	_camera = Camera3D.new()
@@ -355,8 +372,14 @@ func _build_camera() -> void:
 	_camera.near = 0.16
 	_camera.far = 165.0
 	add_child(_camera)
-	var focus := _player.position + Vector3(0.0, 1.48, 0.0)
-	var offset := Vector3(sin(_yaw) * cos(_pitch) * _cam_dist, sin(_pitch) * _cam_dist, cos(_yaw) * cos(_pitch) * _cam_dist)
+	_player_char.attach_fp_arms_to_camera(_camera)
+	# Frame initial hero shot looking at survivor's face, hair, clothing & shelter mood
+	var focus := _player.position + Vector3(0.0, 1.28, 0.0)
+	var offset := Vector3(
+		sin(INTRO_START_YAW) * cos(INTRO_START_PITCH) * INTRO_START_DIST,
+		sin(INTRO_START_PITCH) * INTRO_START_DIST,
+		cos(INTRO_START_YAW) * cos(INTRO_START_PITCH) * INTRO_START_DIST
+	)
 	_camera.position = _layout.clamp_camera_pos(focus, focus + offset)
 	_camera.look_at(focus, Vector3.UP)
 
@@ -390,9 +413,11 @@ func _build_hud() -> void:
 		_hud.show_toast(_survival.use_medkit())
 		_hud.update_survival(_survival)
 	)
+	_hud.user_interacted.connect(func(): _intro_active = false)
 	add_child(_hud)
 
 func _rotate_camera(delta: Vector2) -> void:
+	_intro_active = false
 	var sens_x: float = 0.0055 if _is_first_person else 0.0062
 	var sens_y: float = 0.0048 if _is_first_person else 0.0052
 	_yaw -= delta.x * sens_x
@@ -402,14 +427,14 @@ func _rotate_camera(delta: Vector2) -> void:
 		_pitch = clampf(_pitch + delta.y * sens_y, deg_to_rad(-4.0), deg_to_rad(62.0))
 
 func _toggle_camera_mode() -> void:
+	_intro_active = false
 	_is_first_person = not _is_first_person
+	_player_char.set_first_person(_is_first_person)
 	if _is_first_person:
 		_pitch = clampf(-_pitch * 0.4, deg_to_rad(-25.0), deg_to_rad(25.0))
-		_player_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		_hud.show_toast("First-Person View")
 	else:
 		_pitch = deg_to_rad(14.0)
-		_player_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		_hud.show_toast("Third-Person View")
 	_hud.set_camera_mode(_is_first_person)
 
@@ -430,6 +455,8 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 	_camera.far = float(p["cam_far"])
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC if bool(p["filmic"]) else Environment.TONE_MAPPER_LINEAR
 	_env.fog_density = 0.0085 if idx == 0 else (0.0072 if idx == 1 else 0.0058)
+	if _char_fill_light != null:
+		_char_fill_light.visible = (idx > 0)
 
 	_hud.set_quality_label(str(p["name"]))
 	_update_chunk_lods()
@@ -518,6 +545,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_apply_quality_preset(_quality_idx, true)
 
 func _try_jump() -> void:
+	_intro_active = false
 	if _grounded and _survival.stamina >= 8.0:
 		_vel_y = JUMP_VELOCITY
 		_grounded = false
@@ -546,6 +574,7 @@ func _is_near_campfire_interact() -> bool:
 	return Vector2(px, pz).distance_squared_to(WorldLayout.CAMPFIRE_POS) <= (WorldLayout.CAMPFIRE_INTERACT_RANGE * WorldLayout.CAMPFIRE_INTERACT_RANGE)
 
 func _try_interact() -> void:
+	_intro_active = false
 	var idx: int = _find_nearest_pickup()
 	if idx >= 0:
 		var t: Dictionary = _layout.targets[idx]
@@ -553,6 +582,7 @@ func _try_interact() -> void:
 		# Hide collected instance inside MultiMesh in O(1) — zero node churn
 		_pickup_mm.set_instance_transform(idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -20.0, 0.0)))
 		var msg: String = _survival.collect_pickup(int(t["type"]))
+		_player_char.trigger_interact_gesture()
 		_hud.show_toast(msg)
 		_hud.update_survival(_survival)
 		return
@@ -560,6 +590,7 @@ func _try_interact() -> void:
 		var msg: String = _survival.toggle_campfire()
 		_campfire_flame.visible = _survival.campfire_lit
 		_campfire_light.visible = _survival.campfire_lit
+		_player_char.trigger_interact_gesture()
 		_hud.show_toast(msg)
 		_hud.update_survival(_survival)
 
@@ -580,6 +611,9 @@ func _apply_day_night(progress: float) -> void:
 	_env.ambient_light_energy = lerpf(0.26, 0.72, day_f)
 	_sun.light_energy = lerpf(0.28, 1.50, day_f)
 	_sun.light_color = Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.94, 0.85), day_f)
+	if _char_fill_light != null:
+		_char_fill_light.light_color = Color(0.48, 0.58, 0.78).lerp(Color(0.96, 0.92, 0.86), day_f)
+		_char_fill_light.light_energy = lerpf(0.16, 0.34, day_f)
 
 	var total_minutes: int = int(progress * 1440.0) % 1440
 	var hh: int = total_minutes / 60
@@ -618,6 +652,7 @@ func _build_scene_config() -> Dictionary:
 		"shadow_atlas_px": int(p["shadow_size"]),
 		"shadow_max_dist_m": float(p["shadow_dist"]),
 		"camera_mode": "first_person" if _is_first_person else "third_person",
+		"character": "survivor_rigged_cc0_15k",
 		"cycle_duration_sec": CYCLE_DURATION,
 		"day_progress": _day_progress,
 		"lod0_tree_chunks": _lod0_tree_chunks,
@@ -668,10 +703,15 @@ func _process(raw_delta: float) -> void:
 	if move.length() > 1.0:
 		move = move.normalized()
 
-	var is_moving: bool = move.length_squared() > 0.002
+	var move_mag: float = clampf(move.length(), 0.0, 1.0)
+	var is_moving: bool = move_mag > 0.045
+	if is_moving:
+		_intro_active = false
 	var want_sprint: bool = _hud.sprint_active or Input.is_key_pressed(KEY_SHIFT)
 	var can_sprint: bool = _survival.update(delta, is_moving, want_sprint, Vector2(_player.position.x, _player.position.z))
-	var speed: float = SPRINT_SPEED if can_sprint else WALK_SPEED
+	var speed: float = SPRINT_SPEED if can_sprint else lerpf(1.4, JOG_SPEED, move_mag)
+	var prev_x: float = _player.position.x
+	var prev_z: float = _player.position.z
 
 	if is_moving:
 		var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
@@ -686,7 +726,7 @@ func _process(raw_delta: float) -> void:
 		if not _is_first_person:
 			var target_yaw: float = atan2(-wish.x, -wish.z)
 			_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, minf(1.0, delta * 12.0))
-		_head_bob_t += delta * (12.0 if can_sprint else 8.2)
+		_head_bob_t += delta * (12.0 if can_sprint else (8.2 if speed > WALK_SPEED else 5.8))
 	else:
 		_head_bob_t = 0.0
 
@@ -696,20 +736,46 @@ func _process(raw_delta: float) -> void:
 	# Gravity & terrain height follow
 	var ground_y: float = WorldLayout.sample_height(_player.position.x, _player.position.z)
 	if not _grounded or _vel_y > 0.0:
+		var was_airborne: bool = not _grounded
 		_vel_y -= GRAVITY * delta
 		_player.position.y += _vel_y * delta
 		if _player.position.y <= ground_y:
 			_player.position.y = ground_y
 			_vel_y = 0.0
 			_grounded = true
+			if was_airborne:
+				_player_char.notify_landed()
 	else:
 		_player.position.y = ground_y
 
-	# Update camera (First-Person or Third-Person)
+	# Drive rigged character animations from actual ground movement (prevents foot sliding)
+	var move_dx: float = _player.position.x - prev_x
+	var move_dz: float = _player.position.z - prev_z
+	var actual_horiz_speed: float = sqrt(move_dx * move_dx + move_dz * move_dz) / maxf(delta, 0.001)
+	_player_char.update_animation(delta, actual_horiz_speed, _grounded, can_sprint, _player.rotation.y)
+
+	# Update camera (Intro Showcase, First-Person, or Third-Person)
 	if _is_first_person:
-		var bob: float = sin(_head_bob_t) * 0.045 if (is_moving and _grounded) else 0.0
-		_camera.position = _player.position + Vector3(0.0, 1.60 + bob, 0.0)
+		var bob: float = sin(_head_bob_t) * 0.042 if (is_moving and _grounded) else 0.0
+		_camera.position = _player.position + Vector3(0.0, 1.64 + bob, 0.0)
 		_camera.rotation = Vector3(_pitch, _yaw, 0.0)
+	elif _intro_active:
+		_intro_timer += delta
+		var t: float = clampf(_intro_timer / INTRO_DURATION, 0.0, 1.0)
+		var ease_t: float = t * t * (3.0 - 2.0 * t)
+		var cur_yaw: float = lerpf(INTRO_START_YAW, _yaw, ease_t)
+		var cur_pitch: float = lerpf(INTRO_START_PITCH, _pitch, ease_t)
+		var cur_dist: float = lerpf(INTRO_START_DIST, _cam_dist, ease_t)
+		var focus := _player.position + Vector3(0.0, lerpf(1.28, 1.48, ease_t), 0.0)
+		var cam_offset := Vector3(
+			sin(cur_yaw) * cos(cur_pitch) * cur_dist,
+			sin(cur_pitch) * cur_dist,
+			cos(cur_yaw) * cos(cur_pitch) * cur_dist
+		)
+		_camera.position = _layout.clamp_camera_pos(focus, focus + cam_offset)
+		_camera.look_at(focus, Vector3.UP)
+		if t >= 1.0:
+			_intro_active = false
 	else:
 		var focus := _player.position + Vector3(0.0, 1.48, 0.0)
 		var cam_offset := Vector3(
