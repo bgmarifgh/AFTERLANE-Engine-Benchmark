@@ -208,10 +208,14 @@ Strictly local single-session prototype (no multiplayer, auth, backend, or fake 
 - E1 implements **active sector `(0, 0)` only** (`256 m × 256 m`). No 64-sector prebuild or fake streaming is present.
 
 ### Landscape, Shader & Material Configuration
-- **Terrain (`world_layout.gd` + `mesh_factory.gd`):** `72 × 72` subdivided heightfield (`10,368` tris) with cleared shelter/campfire pad, banked curving rural asphalt road, southern drainage hollow, north wooded ridge, and perimeter foothills blending into an unshadowed low-poly horizon ridge skirt (`124–445 m`, `640` tris).
-- **Terrain Splat Shader (`godot/shaders/terrain_e1.gdshader`):** GL Compatibility / ES 3.0 spatial shader using **`7` fragment texture samplers** (`grass_albedo`, `forest_albedo`, `dirt_albedo`, `road_albedo` [`asphalt_02`], `rock_albedo`, `grass_normal`, `road_normal`), vertex-color weights (`R=road`, `G=dirt`, `B=forest`, `A=rock_slope`), arithmetic macro anti-tiling breakup, faded dashed rural center stripe, `DIFFUSE_LAMBERT`, `SPECULAR_DISABLED`.
-- **Weathered Roadside Shelter:** 3-surface PBR `ArrayMesh` (weathered concrete walls/buttresses, timber framing/posts/workbench/boarded window slats, sloped rusted corrugated roof overhang) = **3 draw calls** with exact `10 m × 8 m` wall AABBs preserved.
-- **Mixed-Species Forest & Ground Cover:** `500` trees split deterministically (`45%` spruce/fir, `35%` Scots pine, `20%` muted broadleaf) built with curved bark trunks + real photographed Poly Haven alpha-scissor foliage cutout cards (`foliage_spruce.png`, `foliage_pine.png`, `foliage_broadleaf.png`) instanced per chunk/species via `MultiMeshInstance3D` (LOD0/LOD1 + shadow chunking). `240` clearing grass tufts (`foliage_grass.png`) batched in a single `MultiMeshInstance3D` (`0` shadows, disabled on `Low` preset).
+- **Terrain (`world_layout.gd` + `mesh_factory.gd`):** `72 × 72` subdivided heightfield (`10,368` tris, `0.00–17.77 m` elevation range) with cleared shelter/campfire pad, banked curving rural dirt-and-gravel road, southern drainage hollow, north wooded ridge, and perimeter foothills blending into an unshadowed low-poly horizon ridge skirt (`124–445 m`, `640` tris).
+- **Terrain Splat Shader (`godot/shaders/terrain_e1.gdshader`):** GL Compatibility / ES 3.0 spatial shader using **`7` fragment texture samplers** (`grass_albedo`, `forest_albedo`, `dirt_albedo`, `road_albedo` [blended as gravel aggregate], `rock_albedo`, `grass_normal`, `road_normal`), vertex-color weights (`R=road`, `G=dirt`, `B=forest`, `A=rock_slope`), macro anti-tiling variation, **rural dirt-and-gravel road** (dual worn tire wheel-ruts at `±1.05 m`, sparse overgrown center crown, soft gravel shoulders, zero painted stripes), `diffuse_lambert`, `specular_disabled`.
+- **Weathered Roadside Shelter:** 3-surface PBR `ArrayMesh` (weathered concrete walls/buttresses + deepened `-0.48..+0.12 m` foundation skirt so corners never float on slopes, timber framing/posts/workbench/boarded window slats, sloped rusted corrugated roof overhang) = **3 draw calls** with exact `10 m × 8 m` wall AABBs preserved.
+- **Mixed-Species Forest, Bushes & Ground Cover:**
+  - `500` trees split deterministically (`45%` spruce/fir, `35%` Scots pine, `20%` muted broadleaf) built with curved bark trunks + real photographed Poly Haven alpha-scissor foliage cutout cards (`foliage_spruce.png`, `foliage_pine.png`, `foliage_broadleaf.png`) instanced per chunk/species via `MultiMeshInstance3D` (LOD0/LOD1 + shadow chunking).
+  - **`110` woodland bushes** (`build_bush_mesh()`, 7 arched alpha-scissor cards sharing `foliage_broadleaf.png` — `0` extra VRAM), chunked `4×4` with `0.44 * s` collision registered in the `8×8` spatial hash (`0` shadows).
+  - **`320` grass tufts** (`foliage_grass.png`), chunked `4×4` across clearing edges, road verges, and understory (`0` shadows, disabled on `Low` preset).
+  - **Draw-Distance Limits (`Low` / `Bal` / `High`):** Bushes **`42 m` / `64 m` / `88 m`**, Grass **`OFF` / `38 m` / `54 m`**, enforced via both chunk culling in `_update_chunk_lods()` and `MultiMeshInstance3D.visibility_range_end` (padded by `+46 m` to compensate the `64 m` chunk half-diagonal of `45.25 m` so corner instances never vanish under the player's feet).
 - **Sky & Atmosphere:** `ProceduralSkyMaterial` + `Sky` (`RADIANCE_SIZE_32`, `PROCESS_MODE_INCREMENTAL`) with exponential atmospheric fog synced across `Night` / `Dawn` / `Day` / `Dusk` inside the existing `120 s` day/night cycle. Zero volumetric fog, zero SSR/SSAO/SDFGI.
 
 ### Asset Payload Summary (All Poly Haven CC0 1.0)
@@ -219,13 +223,26 @@ Strictly local single-session prototype (no multiplayer, auth, backend, or fake 
 - **19 textures (`15` 512×512 JPG + `4` RGBA cutout PNG):** **`2.77 MiB`** (`2,906,794` bytes) total on disk (imported/compressed to ETC2/ASTC on Android export).
 - **Unchanged character:** `survivor.glb` (`2,558,268` bytes) + v0.4.1 21-state idle system preserved verbatim.
 
+### Before-and-After Benchmark Comparison (Redmi Note 7 Pro — Honest Status)
+
+| Build | Evidence Source | Avg FPS | 1% Low FPS | P50 / P95 / P99 | Memory | Draw Calls | Notes |
+|---|---|---:|---:|---|---:|---:|---|
+| Pre-Phase 3 (`v0.1`) | Physical phone (user report) | `~24.0` | `~18.4` | `38.9 / 50.0 / 54.4 ms` | — | — | Flat primitives, unchunked MultiMesh, scale `1.0` |
+| `v0.2.0` | Physical phone (user report) | `43.8` | `41.2` | — | `29.6 MiB` | `70` | Chunked primitives, scale `0.80`, dead HUD buttons |
+| `v0.3.0` | Physical phone (screenshots) | `17.5–29.3` | — | — | — | — | First human rig (`doubleSided`, extra `OmniLight3D`) |
+| `v0.4.0` / `v0.4.1` | Static checks only | **Not tested** | **Not tested** | **Not tested** | **Not tested** | **Not tested** | `23,999`-tri `CULL_BACK` rig + 21-state idle; no CI/phone run yet |
+| **`v0.5.0-e1` (E1)** | **Static checks only** | **Not tested** | **Not tested** | **Not tested** | **Not tested** | **Not tested** | E1 terrain/gravel road/props/mixed forest/bushes/grass/sky; **requires GitHub Actions APK + phone run** |
+
+*Desktop/CI note:* Godot `4.4.1` is **not installed** in this authoring container, so no desktop FPS, local APK build, or local rendered screenshots exist for `v0.5.0-e1`. Do not substitute prior numbers for E1 performance.
+
 ### Known Limitations & Pending Device Tests
 - Godot `4.4.1` is **not installed locally**, so **no local engine render, screenshot, or APK export** was performed.
 - **E1 FPS / VRAM / draw-call impact on Adreno 612 (Redmi Note 7 Pro) has NOT been measured yet.** Key items to verify on device:
-  1. Alpha-scissor overdraw cost of mixed-species foliage cards (`foliage_*.png`) in dense forest views on `Bal` vs `Low`.
+  1. Alpha-scissor overdraw cost of mixed-species foliage cards (`foliage_*.png`), `110` chunked bushes, and `320` chunked grass tufts in dense forest views on `Bal` vs `Low`.
   2. Terrain splat shader (`7` samplers) fragment throughput at `80%` 3D scale.
   3. `boulder_01.glb` visual smoothness (voxel-clustered from `66k → 760` tris; `94.1%` outward winding).
   4. `ProceduralSkyMaterial` incremental cubemap cost during active `Sky:ON` day/night cycling.
   5. Total APK size and load time with `survivor.glb` + `1.01 MB` props + `2.77 MiB` textures.
+  6. Note that `visibility_range_end` uses a `+46 m` half-diagonal margin on `64 m` chunks so corner grass/bushes never pop out early; if fine-grained per-tuft fading is desired in E2, split small vegetation into `8×8` (`32 m`) chunks.
 
 > **Verification Status:** Static checks passed (`0` errors across all 10 GDScript files, `terrain_e1.gdshader`, 7 GLBs, 19 textures, `project.godot`, `export_presets.cfg`, and `godot-build.yml`). **v0.5.0-e1 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**

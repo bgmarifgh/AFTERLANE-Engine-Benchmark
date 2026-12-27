@@ -27,7 +27,7 @@ Total `.glb` payload: **1,039.0 KB (1.01 MB)**.
 | `grass_albedo.jpg`, `grass_normal.jpg` | Poly Haven (CC0 1.0) | Terrain meadow grass base & detail normal |
 | `forest_albedo.jpg` | Poly Haven (CC0 1.0) | Woodland floor leaf litter & loam |
 | `dirt_albedo.jpg` | Poly Haven (CC0 1.0) | Dirt trails, clearing pad, shelter verge |
-| `road_albedo.jpg`, `road_normal.jpg` | Poly Haven `asphalt_02` (CC0 1.0) | Damaged rural cracked asphalt road & normal |
+| `road_albedo.jpg`, `road_normal.jpg` | Poly Haven `asphalt_02` (CC0 1.0) | Blended with `dirt_albedo` & `rock_albedo` as rural dirt-and-gravel road aggregate & normal |
 | `rock_albedo.jpg` | Poly Haven (CC0 1.0) | Steep slope & outer ridge rock exposure |
 | `bark_albedo.jpg`, `bark_normal.jpg` | Poly Haven (CC0 1.0) | Curved tree trunks (spruce, pine, broadleaf) |
 | `concrete_albedo.jpg`, `concrete_normal.jpg` | Poly Haven (CC0 1.0) | Weathered roadside shelter concrete walls/slab |
@@ -42,8 +42,8 @@ Real photogrammetry diffuse + alpha mask pairs composited into grounded, desatur
 |---|---|---|---|
 | `foliage_spruce.png` | `fir_tree_01` (`twig_diff` + `twig_alpha`) | 512×512 RGBA | Layered spruce/fir needle bough fan |
 | `foliage_pine.png` | `pine_tree_01` (`twig_diff` + `twig_alpha`) | 512×512 RGBA | Scots pine needle spray with dry brown needles |
-| `foliage_broadleaf.png` | `shrub_03` (`Diffuse` + `Alpha`) | 512×512 RGBA | Muted olive-autumn veined broadleaf canopy cluster |
-| `foliage_grass.png` | `grass_medium_01` + `grass_bermuda_01` | 256×256 RGBA | Dry golden-brown & muted olive clearing grass tuft |
+| `foliage_broadleaf.png` | `shrub_03` (`Diffuse` + `Alpha`) | 512×512 RGBA | Muted olive-autumn veined broadleaf canopy cluster (shared by broadleaf trees & 110 woodland bushes) |
+| `foliage_grass.png` | `grass_medium_01` + `grass_bermuda_01` | 256×256 RGBA | Dry golden-brown & muted olive clearing & verge grass tufts (320 chunked tufts) |
 
 ## Character Asset (Unchanged from v0.4.0 / v0.4.1)
 

@@ -385,7 +385,8 @@ static func build_building_mesh() -> ArrayMesh:
 	st_c.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c_wall := Color(0.92, 0.90, 0.87)
 	var c_slab := Color(0.76, 0.75, 0.72)
-	_add_box(st_c, Vector3(0.0, 0.06, 0.0), Vector3(hw * 2.0 + 0.55, 0.14, hd * 2.0 + 0.55), c_slab, 2.2)
+	# Floor slab with deep foundation skirt so corners never float on subtle terrain slopes
+	_add_box(st_c, Vector3(0.0, -0.18, 0.0), Vector3(hw * 2.0 + 0.55, 0.60, hd * 2.0 + 0.55), c_slab, 2.2)
 	# Back wall (-Z) with central window cutout
 	_add_box(st_c, Vector3(-3.2, h * 0.5, -hd), Vector3(3.6, h, t), c_wall, 2.5)
 	_add_box(st_c, Vector3( 3.2, h * 0.5, -hd), Vector3(3.6, h, t), c_wall, 2.5)
@@ -521,6 +522,24 @@ static func build_tree_mesh(species: int, lod: int, bark_mat: Material, leaf_mat
 	mesh.surface_set_material(0, bark_mat)
 	st_l.commit(mesh)
 	mesh.surface_set_material(1, leaf_mat)
+	return mesh
+
+static func build_bush_mesh(leaf_mat: Material) -> ArrayMesh:
+	## Low rounded woodland shrub built from 7 arched alpha-scissor leaf cards (shares foliage_broadleaf.png).
+	var mesh := ArrayMesh.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_low := Color(0.68, 0.70, 0.64)
+	var c_hi := Color(0.96, 0.94, 0.88)
+	_add_bough_card(st, Vector3(0.0, 0.48, 0.0), 0.00, -0.22, 1.32, 0.98, 0.24, c_low, c_hi)
+	_add_bough_card(st, Vector3(0.0, 0.46, 0.0), 1.05, -0.26, 1.28, 0.96, 0.24, c_low, c_hi)
+	_add_bough_card(st, Vector3(0.0, 0.48, 0.0), 2.10, -0.20, 1.24, 0.94, 0.22, c_low, c_hi)
+	_add_bough_card(st, Vector3(0.18, 0.66, 0.10), 0.55, -0.78, 1.05, 0.86, 0.18, c_low.lightened(0.06), c_hi)
+	_add_bough_card(st, Vector3(-0.20, 0.62, -0.12), 2.65, -0.74, 1.02, 0.82, 0.18, c_low.lightened(0.04), c_hi)
+	_add_bough_card(st, Vector3(0.04, 0.42, 0.22), 1.55, -0.35, 1.12, 0.82, 0.16, c_low, c_hi)
+	_add_bough_card(st, Vector3(-0.08, 0.40, -0.22), 4.65, -0.35, 1.10, 0.80, 0.16, c_low, c_hi)
+	st.commit(mesh)
+	mesh.surface_set_material(0, leaf_mat)
 	return mesh
 
 static func build_grass_tuft_mesh() -> ArrayMesh:

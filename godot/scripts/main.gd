@@ -27,6 +27,8 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"tree_lod1_end": 78.0,
 		"rock_lod0_end": 26.0,
 		"rock_end": 54.0,
+		"bush_end": 42.0,
+		"grass_end": 0.0,
 		"grass_on": false,
 		"cam_far": 320.0,
 		"filmic": false
@@ -41,6 +43,8 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"tree_lod1_end": 112.0,
 		"rock_lod0_end": 34.0,
 		"rock_end": 74.0,
+		"bush_end": 64.0,
+		"grass_end": 38.0,
 		"grass_on": true,
 		"cam_far": 480.0,
 		"filmic": true
@@ -55,6 +59,8 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"tree_lod1_end": 148.0,
 		"rock_lod0_end": 48.0,
 		"rock_end": 108.0,
+		"bush_end": 88.0,
+		"grass_end": 54.0,
 		"grass_on": true,
 		"cam_far": 520.0,
 		"filmic": true
@@ -86,7 +92,8 @@ var _player_char: PlayerCharacter
 
 var _tree_chunks_data: Array[Dictionary] = []
 var _rock_chunks_data: Array[Dictionary] = []
-var _grass_mm_node: MultiMeshInstance3D
+var _bush_chunks_data: Array[Dictionary] = []
+var _grass_chunks_data: Array[Dictionary] = []
 var _pickup_mm: MultiMesh
 var _beacon: MeshInstance3D
 
@@ -116,6 +123,7 @@ var _boot_start_usec: int = 0
 var _first_frame_done: bool = false
 var _slow_tick_timer: float = 0.0
 var _lod_visible_trees: int = 0
+var _lod_visible_bushes: int = 0
 var _lod0_tree_chunks: int = 0
 var _lod1_tree_chunks: int = 0
 var _shadow_tree_chunks: int = 0
@@ -133,6 +141,7 @@ func _ready() -> void:
 	_build_building()
 	_build_hero_props()
 	_build_chunked_environment()
+	_build_bushes()
 	_build_grass_tufts()
 	_build_pickups()
 	_build_campfire()
@@ -402,29 +411,77 @@ func _build_chunked_environment() -> void:
 
 			_rock_chunks_data.append({"center": center, "lod0": rn0, "lod1": rn1})
 
-func _build_grass_tufts() -> void:
-	if _layout.grass_tufts.is_empty():
-		return
-	var gmm := MultiMesh.new()
-	gmm.transform_format = MultiMesh.TRANSFORM_3D
-	gmm.use_colors = true
-	gmm.mesh = MeshFactory.build_grass_tuft_mesh()
-	gmm.instance_count = _layout.grass_tufts.size()
-	for i in range(_layout.grass_tufts.size()):
-		var g: Dictionary = _layout.grass_tufts[i]
-		var sx: float = float(g["sx"])
-		var sy: float = float(g["sy"])
-		var basis := Basis(Vector3.UP, float(g["rot_y"])).scaled(Vector3(sx, sy, sx))
-		gmm.set_instance_transform(i, Transform3D(basis, Vector3(float(g["x"]), float(g["y"]), float(g["z"]))))
-		var tint := Color(0.84, 0.84, 0.78).lerp(Color(1.02, 0.96, 0.84), float(g["tint"]))
-		gmm.set_instance_color(i, tint)
+func _build_bushes() -> void:
+	var bush_leaf_mat := MeshFactory.make_foliage_material("foliage_broadleaf.png", 0.44)
+	var bush_mesh := MeshFactory.build_bush_mesh(bush_leaf_mat)
+	var half: float = WorldLayout.HALF_WORLD
+	var cs: float = WorldLayout.CHUNK_SIZE
+	for idx in range(WorldLayout.CHUNK_GRID * WorldLayout.CHUNK_GRID):
+		var b_list: Array = _layout.bush_chunks[idx]
+		if b_list.is_empty():
+			continue
+		var gx: int = idx % WorldLayout.CHUNK_GRID
+		var gz: int = idx / WorldLayout.CHUNK_GRID
+		var cx: float = -half + (float(gx) + 0.5) * cs
+		var cz: float = -half + (float(gz) + 0.5) * cs
+		var center := Vector3(cx, WorldLayout.sample_height(cx, cz), cz)
+		var bmm := MultiMesh.new()
+		bmm.transform_format = MultiMesh.TRANSFORM_3D
+		bmm.use_colors = true
+		bmm.mesh = bush_mesh
+		bmm.instance_count = b_list.size()
+		for i in range(b_list.size()):
+			var b: Dictionary = b_list[i]
+			var s: float = float(b["scale"])
+			var local_pos := Vector3(float(b["x"]) - center.x, float(b["y"]) - center.y, float(b["z"]) - center.z)
+			var basis := Basis(Vector3.UP, float(b["rot_y"])).scaled(Vector3(s, s * 0.92, s))
+			bmm.set_instance_transform(i, Transform3D(basis, local_pos))
+			var tint := Color(0.84, 0.86, 0.78).lerp(Color(1.00, 0.92, 0.80), float(b["tint"]))
+			bmm.set_instance_color(i, tint)
+		var bnode := MultiMeshInstance3D.new()
+		bnode.multimesh = bmm
+		bnode.position = center
+		bnode.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bnode.visibility_range_end = 64.0 + 46.0 # +46m covers 64m chunk half-diagonal (45.25m)
+		add_child(bnode)
+		_bush_chunks_data.append({"center": center, "node": bnode, "count": b_list.size()})
 
-	_grass_mm_node = MultiMeshInstance3D.new()
-	_grass_mm_node.name = "GrassTuftsMultiMesh"
-	_grass_mm_node.multimesh = gmm
-	_grass_mm_node.material_override = MeshFactory.make_foliage_material("foliage_grass.png", 0.40)
-	_grass_mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_grass_mm_node)
+func _build_grass_tufts() -> void:
+	var grass_mat := MeshFactory.make_foliage_material("foliage_grass.png", 0.40)
+	var grass_mesh := MeshFactory.build_grass_tuft_mesh()
+	var half: float = WorldLayout.HALF_WORLD
+	var cs: float = WorldLayout.CHUNK_SIZE
+	for idx in range(WorldLayout.CHUNK_GRID * WorldLayout.CHUNK_GRID):
+		var g_list: Array = _layout.grass_chunks[idx]
+		if g_list.is_empty():
+			continue
+		var gx: int = idx % WorldLayout.CHUNK_GRID
+		var gz: int = idx / WorldLayout.CHUNK_GRID
+		var cx: float = -half + (float(gx) + 0.5) * cs
+		var cz: float = -half + (float(gz) + 0.5) * cs
+		var center := Vector3(cx, WorldLayout.sample_height(cx, cz), cz)
+		var gmm := MultiMesh.new()
+		gmm.transform_format = MultiMesh.TRANSFORM_3D
+		gmm.use_colors = true
+		gmm.mesh = grass_mesh
+		gmm.instance_count = g_list.size()
+		for i in range(g_list.size()):
+			var g: Dictionary = g_list[i]
+			var sx: float = float(g["sx"])
+			var sy: float = float(g["sy"])
+			var local_pos := Vector3(float(g["x"]) - center.x, float(g["y"]) - center.y, float(g["z"]) - center.z)
+			var basis := Basis(Vector3.UP, float(g["rot_y"])).scaled(Vector3(sx, sy, sx))
+			gmm.set_instance_transform(i, Transform3D(basis, local_pos))
+			var tint := Color(0.84, 0.84, 0.78).lerp(Color(1.02, 0.96, 0.84), float(g["tint"]))
+			gmm.set_instance_color(i, tint)
+		var gnode := MultiMeshInstance3D.new()
+		gnode.multimesh = gmm
+		gnode.material_override = grass_mat
+		gnode.position = center
+		gnode.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gnode.visibility_range_end = 38.0 + 46.0 # +46m covers 64m chunk half-diagonal (45.25m)
+		add_child(gnode)
+		_grass_chunks_data.append({"center": center, "node": gnode, "count": g_list.size()})
 
 func _build_pickups() -> void:
 	_pickup_mm = MultiMesh.new()
@@ -599,8 +656,15 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 	_camera.far = float(p["cam_far"])
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC if bool(p["filmic"]) else Environment.TONE_MAPPER_LINEAR
 	_env.fog_density = 0.0052 if idx == 0 else (0.0042 if idx == 1 else 0.0036)
-	if _grass_mm_node != null:
-		_grass_mm_node.visible = bool(p["grass_on"])
+	var bush_vis: float = float(p["bush_end"])
+	var grass_vis: float = float(p["grass_end"])
+	for c in _bush_chunks_data:
+		(c["node"] as MultiMeshInstance3D).visibility_range_end = bush_vis + 46.0
+	for c in _grass_chunks_data:
+		var gn := c["node"] as MultiMeshInstance3D
+		gn.visibility_range_end = maxf(grass_vis + 46.0, 1.0)
+		if not bool(p["grass_on"]):
+			gn.visible = false
 
 	_hud.set_quality_label(str(p["name"]))
 	_update_chunk_lods()
@@ -668,6 +732,23 @@ func _update_chunk_lods() -> void:
 		else:
 			rn0.visible = false
 			rn1.visible = false
+
+	var bush_d2: float = pow(float(p["bush_end"]) + 46.0, 2.0)
+	_lod_visible_bushes = 0
+	for c in _bush_chunks_data:
+		var center: Vector3 = c["center"]
+		var bn := c["node"] as MultiMeshInstance3D
+		var vis: bool = cam_xz.distance_squared_to(Vector2(center.x, center.z)) <= bush_d2
+		bn.visible = vis
+		if vis:
+			_lod_visible_bushes += int(c["count"])
+
+	var grass_on: bool = bool(p["grass_on"])
+	var grass_d2: float = pow(float(p["grass_end"]) + 46.0, 2.0)
+	for c in _grass_chunks_data:
+		var center: Vector3 = c["center"]
+		var gn := c["node"] as MultiMeshInstance3D
+		gn.visible = grass_on and cam_xz.distance_squared_to(Vector2(center.x, center.z)) <= grass_d2
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
@@ -802,8 +883,13 @@ func _build_scene_config() -> Dictionary:
 		"target_sector_grid": WorldLayout.TARGET_SECTOR_GRID,
 		"trees_total": WorldLayout.TREE_COUNT,
 		"rocks_total": WorldLayout.ROCK_COUNT,
+		"bushes_total": WorldLayout.BUSH_COUNT,
+		"bush_max_dist_m": float(p["bush_end"]),
+		"visible_bushes": _lod_visible_bushes,
 		"hero_props_count": _layout.hero_props.size(),
 		"grass_tufts_count": _layout.grass_tufts.size(),
+		"grass_max_dist_m": float(p["grass_end"]),
+		"road_surface": "dirt_gravel",
 		"pickups_total": WorldLayout.TARGET_COUNT,
 		"pickups_collected": _survival.total_collected,
 		"chunk_grid": "%dx%d" % [WorldLayout.CHUNK_GRID, WorldLayout.CHUNK_GRID],

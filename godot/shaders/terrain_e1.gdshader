@@ -3,8 +3,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_d
 
 // AFTERLANE E1 — Lightweight GL Compatibility / OpenGL ES 3.0 Terrain Splat Shader
 // Blends 5 CC0 Poly Haven albedos + 2 detail normals using vertex color weights:
-//   COLOR.r = damaged rural asphalt road
-//   COLOR.g = worn dirt path & shelter pad
+//   COLOR.r = worn rural dirt-and-gravel road (dual tire ruts, dusty center crown, gravel shoulders)
+//   COLOR.g = worn dirt trail & shelter clearing pad
 //   COLOR.b = woodland forest floor (leaf litter & loam)
 //   COLOR.a = steep slope / ridge rock exposure
 // Total fragment texture samplers: 7 (well under ES 3.0's 16-unit guarantee).
@@ -46,7 +46,7 @@ void vertex() {
 void fragment() {
 	vec2 wp = v_world_pos.xz;
 	vec2 uv_ground = wp * 0.16;
-	vec2 uv_road = wp * 0.28;
+	vec2 uv_road = wp * 0.30;
 	vec2 uv_rock = wp * 0.12;
 
 	// Macro anti-tiling tone shift (arithmetic only, zero extra texture fetches)
@@ -67,39 +67,48 @@ void fragment() {
 	// Base meadow grass takes remaining weight
 	float w_grass = clamp(1.0 - max(w_road, max(w_dirt, max(w_forest, w_rock))), 0.0, 1.0);
 
-	vec3 c_grass = texture(grass_tex, uv_ground).rgb * mix(vec3(0.88, 0.90, 0.80), vec3(1.02, 0.98, 0.88), macro_a);
+	vec3 c_grass = texture(grass_tex, uv_ground).rgb * mix(vec3(0.86, 0.88, 0.78), vec3(1.00, 0.96, 0.86), macro_a);
 	vec3 c_forest = texture(forest_tex, uv_ground * 1.15).rgb;
 	vec3 c_dirt = texture(dirt_tex, uv_ground * 1.25).rgb;
-	vec3 c_road = texture(road_tex, uv_road).rgb;
+	vec3 c_gravel_agg = texture(road_tex, uv_road).rgb;
 	vec3 c_rock = texture(rock_tex, uv_rock).rgb;
 
-	// Grounded weathered road edge shoulder + faded dashed center stripe
+	// Believable abandoned rural dirt-and-gravel road (no painted highway stripes)
 	float curve = sin(wp.x * 0.022) * 3.5 * clamp((abs(wp.x) - 16.0) / 35.0, 0.0, 1.0);
 	float dz = abs(wp.y - (road_center_z + curve));
-	float stripe_dash = step(0.45, fract((wp.x + 200.0) / 7.5));
-	float stripe_wear = smoothstep(0.18, 0.72, vnoise(wp * 0.45 + vec2(3.1, 7.2)));
-	float center_mask = (1.0 - smoothstep(0.06, 0.14, dz)) * stripe_dash * stripe_wear;
-	c_road = mix(c_road, vec3(0.46, 0.41, 0.28), center_mask * 0.62);
+	float grit_var = vnoise(wp * 0.42 + vec2(4.3, 9.1));
 
-	// Subtle wheel-track wear & gravel edge dusting on asphalt
-	float edge_wear = smoothstep(road_half_width - 1.35, road_half_width + 0.15, dz);
-	c_road = mix(c_road, c_dirt * 0.72, edge_wear * (0.35 + 0.35 * macro_b));
+	// Compacted earth + crushed limestone/slate gravel aggregate
+	vec3 c_road = mix(c_dirt * 0.92, c_gravel_agg * vec3(1.06, 1.02, 0.94), 0.48 + grit_var * 0.22);
+	c_road = mix(c_road, c_rock * vec3(0.95, 0.92, 0.86), 0.22 * macro_b);
+
+	// Dual worn vehicle tire wheel-ruts (darker, slightly more compacted earth at +/- 1.05 m)
+	float rut = exp(-pow((dz - 1.05) / 0.42, 2.0));
+	c_road = mix(c_road, c_dirt * 0.68, rut * (0.58 + 0.20 * macro_a));
+
+	// Subtle overgrown center crown ridge along disused middle strip
+	float crown = (1.0 - smoothstep(0.08, 0.58, dz)) * smoothstep(0.28, 0.80, macro_a * 0.6 + grit_var * 0.4);
+	c_road = mix(c_road, mix(c_grass * 0.82, c_gravel_agg * 1.02, 0.42), crown * 0.42);
+
+	// Soft dusty gravel shoulders tapering into roadside grass & loam
+	float shoulder = smoothstep(road_half_width - 0.95, road_half_width + 0.75, dz);
+	c_road = mix(c_road, mix(c_dirt * 0.88, c_grass * 0.86, shoulder * 0.45), shoulder * 0.65);
 
 	vec3 col = c_grass * w_grass;
 	col = mix(col, c_forest, w_forest);
 	col = mix(col, c_rock, w_rock);
 	col = mix(col, c_dirt, w_dirt * (1.0 - w_road * 0.85));
-	col = mix(col, c_road, smoothstep(0.08, 0.88, w_road));
+	col = mix(col, c_road, smoothstep(0.05, 0.86, w_road));
 
 	// Apply subtle large-scale variation so the 256 m clearing & ridges never look tiled
-	ALBEDO = col * mix(macro_tone, 1.0, w_road * 0.55);
+	ALBEDO = col * mix(macro_tone, 1.0, w_road * 0.35);
 
-	// Blend ground normal and road asphalt crack normal
+	// Blend ground normal and compacted gravel-aggregate normal
 	vec3 n_ground = texture(grass_normal_tex, uv_ground).rgb;
 	vec3 n_road = texture(road_normal_tex, uv_road).rgb;
-	NORMAL_MAP = mix(n_ground, n_road, w_road);
-	NORMAL_MAP_DEPTH = mix(0.62, 0.78, w_road);
+	NORMAL_MAP = mix(n_ground, n_road, w_road * 0.75);
+	NORMAL_MAP_DEPTH = mix(0.62, 0.72, w_road);
 
-	ROUGHNESS = mix(0.94, 0.86, w_road);
+	ROUGHNESS = mix(0.95, 0.90, rut * w_road);
 	METALLIC = 0.0;
 }

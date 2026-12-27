@@ -14,8 +14,9 @@ const PLAYER_BOUND: float = 122.0
 
 const TREE_COUNT: int = 500
 const ROCK_COUNT: int = 100
+const BUSH_COUNT: int = 110
 const TARGET_COUNT: int = 50
-const GRASS_TUFT_COUNT: int = 240
+const GRASS_TUFT_COUNT: int = 320
 
 const CHUNK_GRID: int = 4
 const CHUNK_SIZE: float = GROUND_SIZE / float(CHUNK_GRID)
@@ -43,6 +44,7 @@ const PICKUP_NAMES: Array[String] = ["Wood Scrap", "Salvage Metal", "Ration Pack
 
 var trees: Array[Dictionary] = []
 var rocks: Array[Dictionary] = []
+var bushes: Array[Dictionary] = []
 var targets: Array[Dictionary] = []
 var wall_boxes: Array[Dictionary] = []
 var hero_props: Array[Dictionary] = []
@@ -50,6 +52,8 @@ var grass_tufts: Array[Dictionary] = []
 
 var tree_chunks: Array = []
 var rock_chunks: Array = []
+var bush_chunks: Array = []
+var grass_chunks: Array = []
 var _collision_cells: Array = []
 
 func _init() -> void:
@@ -57,6 +61,8 @@ func _init() -> void:
 	for _i in range(total_chunks):
 		tree_chunks.append([])
 		rock_chunks.append([])
+		bush_chunks.append([])
+		grass_chunks.append([])
 	for _i in range(COLLISION_GRID * COLLISION_GRID):
 		_collision_cells.append([])
 
@@ -304,23 +310,55 @@ func _generate_world() -> void:
 		r_bucket.append(rock)
 		_register_collider(x, z, r)
 
-	# 4. Grass/weed tufts clustered naturally along clearing edge & road verges (visual only)
+	# 4. 110 woodland bushes / shrubs (clearing fringe, road verges, forest understory)
+	for i in range(BUSH_COUNT):
+		var x: float = 0.0
+		var z: float = 0.0
+		var tries: int = 0
+		while tries < 36:
+			x = rng.range_float(-116.0, 116.0)
+			z = rng.range_float(-116.0, 116.0)
+			var in_shelter: bool = absf(x) < BUILDING_HALF_W + 2.2 and absf(z) < BUILDING_HALF_D + 2.2
+			var on_road: bool = road_factor(x, z) > 0.06
+			var on_trail: bool = dirt_path_factor(x, z) > 0.42
+			var near_fire: bool = Vector2(x, z).distance_to(CAMPFIRE_POS) < 2.2
+			var near_spawn: bool = Vector2(x, z).distance_to(SPAWN_POS) < 2.4
+			if not in_shelter and not on_road and not on_trail and not near_fire and not near_spawn:
+				break
+			tries += 1
+		var s: float = rng.range_float(0.72, 1.38)
+		var r: float = 0.44 * s
+		var bush := {
+			"x": x,
+			"y": sample_height(x, z) - 0.04,
+			"z": z,
+			"scale": s,
+			"rot_y": rng.range_float(0.0, TAU),
+			"tint": rng.range_float(0.0, 1.0),
+			"radius": r
+		}
+		bushes.append(bush)
+		var b_bucket: Array = bush_chunks[chunk_index_for(x, z)]
+		b_bucket.append(bush)
+		_register_collider(x, z, r)
+
+	# 5. Grass/weed tufts clustered naturally across clearing edge, road verges & understory (visual only)
 	for i in range(GRASS_TUFT_COUNT):
 		var x: float = 0.0
 		var z: float = 0.0
 		var tries: int = 0
 		while tries < 30:
-			var radius: float = rng.range_float(5.5, 42.0)
+			var radius: float = rng.range_float(5.5, 58.0) if i < 220 else rng.range_float(42.0, 110.0)
 			var ang: float = rng.range_float(0.0, TAU)
-			x = cos(ang) * radius
-			z = 4.0 + sin(ang) * radius
+			x = clampf(cos(ang) * radius, -118.0, 118.0)
+			z = clampf(4.0 + sin(ang) * radius, -118.0, 118.0)
 			var in_shelter: bool = absf(x) < BUILDING_HALF_W + 0.9 and absf(z) < BUILDING_HALF_D + 0.9
 			var on_road: bool = road_factor(x, z) > 0.14
 			var near_fire: bool = Vector2(x, z).distance_to(CAMPFIRE_POS) < 1.35
 			if not in_shelter and not on_road and not near_fire:
 				break
 			tries += 1
-		grass_tufts.append({
+		var tuft := {
 			"x": x,
 			"y": sample_height(x, z) - 0.03,
 			"z": z,
@@ -328,12 +366,15 @@ func _generate_world() -> void:
 			"sx": rng.range_float(0.75, 1.35),
 			"sy": rng.range_float(0.65, 1.25),
 			"tint": rng.range_float(0.0, 1.0)
-		})
+		}
+		grass_tufts.append(tuft)
+		var g_bucket: Array = grass_chunks[chunk_index_for(x, z)]
+		g_bucket.append(tuft)
 
-	# 5. Campfire stone ring collider
+	# 6. Campfire stone ring collider
 	_register_collider(CAMPFIRE_POS.x, CAMPFIRE_POS.y, 0.78)
 
-	# 6. 50 scavengable survival targets (2 inside shelter + 2 near lane + 46 across world)
+	# 7. 50 scavengable survival targets (2 inside shelter + 2 near lane + 46 across world)
 	targets.append({"x": -2.4, "y": sample_height(-2.4, -1.5) + 0.12, "z": -1.5, "type": 2, "collected": false})
 	targets.append({"x": 2.4, "y": sample_height(2.4, -1.5) + 0.12, "z": -1.5, "type": 3, "collected": false})
 	targets.append({"x": -6.8, "y": sample_height(-6.8, 9.5), "z": 9.5, "type": 0, "collected": false})
