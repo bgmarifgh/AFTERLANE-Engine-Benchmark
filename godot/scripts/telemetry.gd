@@ -30,6 +30,25 @@ var _move_count: int = 0
 var _move_objs_sum: int = 0
 var _move_draws_sum: int = 0
 
+# Open-clearing/roadside vs dense-forest diagnostic accumulators (E2 profiling)
+var _open_ms_sum: float = 0.0
+var _open_count: int = 0
+var _open_draws_sum: int = 0
+var _open_trees_sum: int = 0
+var _dense_ms_sum: float = 0.0
+var _dense_count: int = 0
+var _dense_draws_sum: int = 0
+var _dense_trees_sum: int = 0
+
+# Abandoned town & drivable car diagnostic accumulators (E3 profiling)
+var _town_ms_sum: float = 0.0
+var _town_count: int = 0
+var _town_draws_sum: int = 0
+var _drive_ms_sum: float = 0.0
+var _drive_count: int = 0
+var _drive_draws_sum: int = 0
+var _drive_speed_sum: float = 0.0
+
 var last_stats: Dictionary = {
 	"avg_fps": 0.0,
 	"low_1pct_fps": 0.0,
@@ -46,7 +65,17 @@ func _init() -> void:
 	_ring.resize(RING_SIZE)
 	_scratch.resize(RING_SIZE)
 
-func record_frame(frame_ms: float, delta: float, is_moving: bool = false, objs: int = 0, draws: int = 0) -> String:
+func record_frame(
+	frame_ms: float,
+	delta: float,
+	is_moving: bool = false,
+	objs: int = 0,
+	draws: int = 0,
+	forest_zone: String = "open_clearing",
+	visible_trees: int = 0,
+	is_driving: bool = false,
+	speed_kmh: float = 0.0
+) -> String:
 	## Records a frame sample and returns a short event string on phase transitions (or "").
 	var clamped_ms: float = clampf(frame_ms, 0.5, 250.0)
 	_ring[_ring_idx] = clamped_ms
@@ -69,6 +98,36 @@ func record_frame(frame_ms: float, delta: float, is_moving: bool = false, objs: 
 		_idle_objs_sum += objs
 		_idle_draws_sum += draws
 		_idle_count += 1
+
+	# Split open clearing/roadside vs dense forest vs town metrics (E2/E3 profiling)
+	if forest_zone == "dense_forest":
+		if _dense_count >= 3600:
+			_dense_ms_sum *= 0.5; _dense_draws_sum = int(_dense_draws_sum * 0.5); _dense_trees_sum = int(_dense_trees_sum * 0.5); _dense_count = int(_dense_count * 0.5)
+		_dense_ms_sum += clamped_ms
+		_dense_draws_sum += draws
+		_dense_trees_sum += visible_trees
+		_dense_count += 1
+	elif forest_zone == "town":
+		if _town_count >= 3600:
+			_town_ms_sum *= 0.5; _town_draws_sum = int(_town_draws_sum * 0.5); _town_count = int(_town_count * 0.5)
+		_town_ms_sum += clamped_ms
+		_town_draws_sum += draws
+		_town_count += 1
+	elif forest_zone == "open_clearing" or forest_zone == "roadside":
+		if _open_count >= 3600:
+			_open_ms_sum *= 0.5; _open_draws_sum = int(_open_draws_sum * 0.5); _open_trees_sum = int(_open_trees_sum * 0.5); _open_count = int(_open_count * 0.5)
+		_open_ms_sum += clamped_ms
+		_open_draws_sum += draws
+		_open_trees_sum += visible_trees
+		_open_count += 1
+
+	if is_driving:
+		if _drive_count >= 3600:
+			_drive_ms_sum *= 0.5; _drive_draws_sum = int(_drive_draws_sum * 0.5); _drive_speed_sum *= 0.5; _drive_count = int(_drive_count * 0.5)
+		_drive_ms_sum += clamped_ms
+		_drive_draws_sum += draws
+		_drive_speed_sum += speed_kmh
+		_drive_count += 1
 
 	if phase == "warmup":
 		elapsed += delta
@@ -102,12 +161,43 @@ func get_idle_move_summary() -> Dictionary:
 		"move_avg_draws": float(_move_draws_sum) / float(maxi(1, _move_count)) if _move_count > 0 else 0.0
 	}
 
+func get_forest_zone_summary() -> Dictionary:
+	var open_fps: float = 1000.0 / maxf(_open_ms_sum / float(maxi(1, _open_count)), 0.001) if _open_count > 0 else 0.0
+	var dense_fps: float = 1000.0 / maxf(_dense_ms_sum / float(maxi(1, _dense_count)), 0.001) if _dense_count > 0 else 0.0
+	return {
+		"open_fps": open_fps,
+		"open_samples": _open_count,
+		"open_avg_draws": float(_open_draws_sum) / float(maxi(1, _open_count)) if _open_count > 0 else 0.0,
+		"open_avg_trees": float(_open_trees_sum) / float(maxi(1, _open_count)) if _open_count > 0 else 0.0,
+		"dense_fps": dense_fps,
+		"dense_samples": _dense_count,
+		"dense_avg_draws": float(_dense_draws_sum) / float(maxi(1, _dense_count)) if _dense_count > 0 else 0.0,
+		"dense_avg_trees": float(_dense_trees_sum) / float(maxi(1, _dense_count)) if _dense_count > 0 else 0.0
+	}
+
+func get_town_driving_summary() -> Dictionary:
+	var town_fps: float = 1000.0 / maxf(_town_ms_sum / float(maxi(1, _town_count)), 0.001) if _town_count > 0 else 0.0
+	var drive_fps: float = 1000.0 / maxf(_drive_ms_sum / float(maxi(1, _drive_count)), 0.001) if _drive_count > 0 else 0.0
+	return {
+		"town_fps": town_fps,
+		"town_samples": _town_count,
+		"town_avg_draws": float(_town_draws_sum) / float(maxi(1, _town_count)) if _town_count > 0 else 0.0,
+		"drive_fps": drive_fps,
+		"drive_samples": _drive_count,
+		"drive_avg_draws": float(_drive_draws_sum) / float(maxi(1, _drive_count)) if _drive_count > 0 else 0.0,
+		"drive_avg_speed_kmh": _drive_speed_sum / float(maxi(1, _drive_count)) if _drive_count > 0 else 0.0
+	}
+
 func start_benchmark() -> void:
 	phase = "warmup"
 	elapsed = 0.0
 	_recorded_count = 0
 	_idle_ms_sum = 0.0; _idle_count = 0; _idle_objs_sum = 0; _idle_draws_sum = 0
 	_move_ms_sum = 0.0; _move_count = 0; _move_objs_sum = 0; _move_draws_sum = 0
+	_open_ms_sum = 0.0; _open_count = 0; _open_draws_sum = 0; _open_trees_sum = 0
+	_dense_ms_sum = 0.0; _dense_count = 0; _dense_draws_sum = 0; _dense_trees_sum = 0
+	_town_ms_sum = 0.0; _town_count = 0; _town_draws_sum = 0
+	_drive_ms_sum = 0.0; _drive_count = 0; _drive_draws_sum = 0; _drive_speed_sum = 0.0
 	if _recorded.size() < MAX_RECORD_SAMPLES:
 		_recorded.resize(MAX_RECORD_SAMPLES)
 
@@ -185,8 +275,8 @@ func export_json(scene_config: Dictionary) -> String:
 	var ver_info: Dictionary = Engine.get_version_info()
 	var payload := {
 		"app": "AFTERLANE",
-		"phase": "environment_e1_world_foundation",
-		"version": "0.5.0-e1",
+		"phase": "environment_e3_town_and_vehicle",
+		"version": "0.7.0-e3",
 		"engine": "godot_" + str(ver_info.get("string", "4.4.1")),
 		"renderer": "gl_compatibility",
 		"gpu_adapter": RenderingServer.get_video_adapter_name(),
@@ -203,6 +293,8 @@ func export_json(scene_config: Dictionary) -> String:
 		"primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 		"objects_in_frame": int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
 		"idle_vs_moving": get_idle_move_summary(),
+		"open_vs_dense_forest": get_forest_zone_summary(),
+		"town_vs_forest_driving": get_town_driving_summary(),
 		"scene_config": scene_config,
 		"benchmark_phase": phase,
 		"recording_duration_sec": elapsed if phase != "idle" else 0.0,

@@ -1,7 +1,7 @@
 class_name MeshFactory
 extends RefCounted
 
-## Builds E1 grounded environment meshes and shared GL Compatibility / ES 3.0 PBR materials.
+## Builds E1/E2 grounded environment meshes and shared GL Compatibility / ES 3.0 PBR materials.
 ## All triangles use Godot 4 CW front-face orientation enforced mathematically by _add_tri_uv().
 
 const TEX_DIR: String = "res://assets/environment/textures/"
@@ -464,18 +464,31 @@ static func build_building_mesh() -> ArrayMesh:
 
 	return mesh
 
-static func build_tree_mesh(species: int, lod: int, bark_mat: Material, leaf_mat: Material) -> ArrayMesh:
-	## Realistic mixed-species tree: curved bark trunk + real photographed alpha-cutout bough cards (ZERO cones!).
-	## species: 0 = spruce/fir, 1 = Scots pine, 2 = muted broadleaf. lod: 0 = near, 1 = far.
+static func _add_root_flares(st: SurfaceTool, count: int, base_r: float, reach: float, height: float) -> void:
+	## Low flared buttress roots so mature trunks visually grip sloped woodland terrain.
+	for i in range(count):
+		var a: float = float(i) * (TAU / float(count)) + 0.35
+		var dir := Vector3(cos(a), 0.0, sin(a))
+		var p_top := dir * (base_r * 0.48) + Vector3(0.0, height, 0.0)
+		var p_tip := dir * (base_r + reach) + Vector3(0.0, -0.26, 0.0)
+		_add_bark_segment(st, p_top, p_tip, base_r * 0.46, base_r * 0.14, 4, 0.0, 0.9)
+
+static func build_tree_mesh(variant: int, lod: int, bark_mat: Material, leaf_mat: Material) -> ArrayMesh:
+	## E2 mixed wilderness trees across 6 variants and 3 LOD tiers (ZERO cone primitives!).
+	## variant: 0=mature spruce, 1=Scots pine, 2=mature broadleaf, 3=young conifer, 4=young broadleaf, 5=dead standing snag.
+	## lod: 0=near (root flares + limbs + layered boughs), 1=mid (4-sided trunk + reduced canopy), 2=far silhouette.
 	var mesh := ArrayMesh.new()
 	var st_b := SurfaceTool.new()
 	st_b.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_l := SurfaceTool.new()
 	st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_leaves: bool = variant != 5
+	var sides: int = 6 if lod == 0 else (4 if lod == 1 else 3)
 
-	var sides: int = 6 if lod == 0 else 4
-	if species == 0:
-		# Tall European spruce / fir with layered drooping needle bough whorls
+	if variant == 0:
+		# Mature European spruce / fir with root flares & drooping bough whorls
+		if lod == 0:
+			_add_root_flares(st_b, 4, 0.28, 0.62, 0.56)
 		_add_bark_segment(st_b, Vector3(0.0, -0.35, 0.0), Vector3(0.08, 3.2, -0.05), 0.30, 0.19, sides, 0.0, 2.2)
 		_add_bark_segment(st_b, Vector3(0.08, 3.2, -0.05), Vector3(0.02, 7.6, 0.03), 0.19, 0.05, sides, 2.2, 5.2)
 		if lod == 0:
@@ -484,11 +497,17 @@ static func build_tree_mesh(species: int, lod: int, bark_mat: Material, leaf_mat
 			_add_conifer_tier_disc(st_l, 5.45, 1.50, 0.38, 4, 0.25, Color(0.84, 0.88, 0.82), Color(1.02, 1.02, 0.98))
 			_add_bough_card(st_l, Vector3(0.02, 6.9, 0.02), 0.0, 0.0, 2.1, 2.7, 0.16, Color(0.84, 0.86, 0.82), Color(1.04, 1.04, 1.0))
 			_add_bough_card(st_l, Vector3(0.02, 6.9, 0.02), PI * 0.5, 0.0, 2.1, 2.7, 0.16, Color(0.84, 0.86, 0.82), Color(1.04, 1.04, 1.0))
+		elif lod == 1:
+			_add_conifer_tier_disc(st_l, 3.2, 2.35, 0.54, 4, 0.2, Color(0.76, 0.80, 0.74), Color(0.96, 0.96, 0.92))
+			_add_bough_card(st_l, Vector3(0.02, 5.4, 0.0), 0.0, 0.0, 4.2, 5.2, 0.18, Color(0.78, 0.82, 0.76), Color(1.0, 1.0, 0.96))
+			_add_bough_card(st_l, Vector3(0.02, 5.4, 0.0), PI * 0.5, 0.0, 4.2, 5.2, 0.18, Color(0.78, 0.82, 0.76), Color(1.0, 1.0, 0.96))
 		else:
-			_add_bough_card(st_l, Vector3(0.02, 5.1, 0.0), 0.0, 0.0, 4.4, 5.8, 0.20, Color(0.78, 0.82, 0.76), Color(1.0, 1.0, 0.96))
-			_add_bough_card(st_l, Vector3(0.02, 5.1, 0.0), PI * 0.5, 0.0, 4.4, 5.8, 0.20, Color(0.78, 0.82, 0.76), Color(1.0, 1.0, 0.96))
-	elif species == 1:
-		# Scots pine: taller bare curved trunk with asymmetrical upper canopy clusters
+			_add_bough_card(st_l, Vector3(0.02, 4.9, 0.0), 0.0, 0.0, 4.3, 6.0, 0.0, Color(0.72, 0.76, 0.70), Color(0.94, 0.94, 0.90))
+			_add_bough_card(st_l, Vector3(0.02, 4.9, 0.0), PI * 0.5, 0.0, 4.3, 6.0, 0.0, Color(0.72, 0.76, 0.70), Color(0.94, 0.94, 0.90))
+	elif variant == 1:
+		# Mature Scots pine: taller bare curved trunk with asymmetrical upper canopy clusters
+		if lod == 0:
+			_add_root_flares(st_b, 3, 0.26, 0.58, 0.52)
 		_add_bark_segment(st_b, Vector3(0.0, -0.35, 0.0), Vector3(-0.18, 3.8, 0.10), 0.28, 0.20, sides, 0.0, 2.6)
 		_add_bark_segment(st_b, Vector3(-0.18, 3.8, 0.10), Vector3(0.14, 7.1, -0.08), 0.20, 0.08, sides, 2.6, 5.0)
 		if lod == 0:
@@ -499,48 +518,166 @@ static func build_tree_mesh(species: int, lod: int, bark_mat: Material, leaf_mat
 			_add_bough_card(st_l, Vector3(-0.78, 6.25, -0.22), 1.9, -0.45, 2.7, 2.3, 0.22, Color(0.84, 0.86, 0.82), Color(1.04, 1.02, 0.96))
 			_add_bough_card(st_l, Vector3(0.08, 7.15, -0.04), 0.9, -0.20, 3.0, 2.7, 0.28, Color(0.86, 0.88, 0.84), Color(1.05, 1.04, 0.98))
 			_add_bough_card(st_l, Vector3(0.08, 7.15, -0.04), 2.45, -0.20, 3.0, 2.7, 0.28, Color(0.86, 0.88, 0.84), Color(1.05, 1.04, 0.98))
-		else:
+		elif lod == 1:
 			_add_bough_card(st_l, Vector3(0.05, 6.1, 0.0), 0.2, 0.0, 4.6, 3.8, 0.22, Color(0.80, 0.84, 0.78), Color(1.0, 1.0, 0.96))
 			_add_bough_card(st_l, Vector3(0.05, 6.1, 0.0), 1.77, 0.0, 4.6, 3.8, 0.22, Color(0.80, 0.84, 0.78), Color(1.0, 1.0, 0.96))
-	else:
-		# Broadleaf birch/alder: branching trunk with lush muted olive-autumn leaf spray cards
-		_add_bark_segment(st_b, Vector3(0.0, -0.35, 0.0), Vector3(0.12, 2.7, 0.06), 0.27, 0.19, sides, 0.0, 1.8)
-		_add_bark_segment(st_b, Vector3(0.12, 2.7, 0.06), Vector3(-0.22, 4.8, -0.18), 0.16, 0.07, 4, 1.8, 3.2)
-		_add_bark_segment(st_b, Vector3(0.12, 2.7, 0.06), Vector3(0.82, 4.5, 0.42), 0.13, 0.06, 4, 1.8, 3.2)
+		else:
+			_add_bough_card(st_l, Vector3(0.04, 6.0, 0.0), 0.0, 0.0, 4.5, 3.8, 0.0, Color(0.74, 0.78, 0.72), Color(0.94, 0.94, 0.90))
+			_add_bough_card(st_l, Vector3(0.04, 6.0, 0.0), PI * 0.5, 0.0, 4.5, 3.8, 0.0, Color(0.74, 0.78, 0.72), Color(0.94, 0.94, 0.90))
+	elif variant == 2:
+		# Mature broadleaf oak/alder with root flares & forked limbs
 		if lod == 0:
+			_add_root_flares(st_b, 4, 0.25, 0.55, 0.48)
+		_add_bark_segment(st_b, Vector3(0.0, -0.35, 0.0), Vector3(0.12, 2.7, 0.06), 0.27, 0.19, sides, 0.0, 1.8)
+		_add_bark_segment(st_b, Vector3(0.12, 2.7, 0.06), Vector3(-0.22, 4.8, -0.18), 0.16, 0.07, 4 if lod < 2 else 3, 1.8, 3.2)
+		if lod == 0:
+			_add_bark_segment(st_b, Vector3(0.12, 2.7, 0.06), Vector3(0.82, 4.5, 0.42), 0.13, 0.06, 4, 1.8, 3.2)
 			_add_bough_card(st_l, Vector3(0.0, 4.9, 0.0), 0.0, -0.18, 4.2, 3.6, 0.36, Color(0.76, 0.78, 0.72), Color(1.02, 1.0, 0.94))
 			_add_bough_card(st_l, Vector3(0.0, 4.9, 0.0), 1.05, -0.22, 4.1, 3.5, 0.34, Color(0.78, 0.80, 0.74), Color(1.04, 1.0, 0.94))
 			_add_bough_card(st_l, Vector3(0.0, 4.9, 0.0), 2.10, -0.16, 4.0, 3.4, 0.34, Color(0.76, 0.78, 0.72), Color(1.0, 0.98, 0.92))
 			_add_bough_card(st_l, Vector3(0.15, 5.75, 0.12), 0.55, -0.68, 3.6, 3.2, 0.28, Color(0.84, 0.86, 0.80), Color(1.05, 1.04, 0.96))
 			_add_bough_card(st_l, Vector3(-0.32, 4.35, -0.28), 2.65, -0.52, 3.2, 2.8, 0.26, Color(0.78, 0.80, 0.74), Color(1.0, 0.98, 0.92))
-		else:
+		elif lod == 1:
 			_add_bough_card(st_l, Vector3(0.0, 4.85, 0.0), 0.0, 0.0, 4.6, 4.0, 0.26, Color(0.78, 0.80, 0.74), Color(1.0, 0.98, 0.92))
 			_add_bough_card(st_l, Vector3(0.0, 4.85, 0.0), PI * 0.5, 0.0, 4.6, 4.0, 0.26, Color(0.78, 0.80, 0.74), Color(1.0, 0.98, 0.92))
+		else:
+			_add_bough_card(st_l, Vector3(0.0, 4.8, 0.0), 0.0, 0.0, 4.4, 3.9, 0.0, Color(0.72, 0.74, 0.68), Color(0.92, 0.90, 0.84))
+			_add_bough_card(st_l, Vector3(0.0, 4.8, 0.0), PI * 0.5, 0.0, 4.4, 3.9, 0.0, Color(0.72, 0.74, 0.68), Color(0.92, 0.90, 0.84))
+	elif variant == 3:
+		# Young conifer sapling (slender shorter silhouette)
+		_add_bark_segment(st_b, Vector3(0.0, -0.28, 0.0), Vector3(0.05, 4.2, -0.04), 0.13, 0.035, sides, 0.0, 2.8)
+		if lod == 0:
+			_add_conifer_tier_disc(st_l, 1.85, 1.48, 0.36, 4, 0.1, Color(0.78, 0.86, 0.76), Color(1.0, 1.02, 0.94))
+			_add_conifer_tier_disc(st_l, 2.90, 1.10, 0.26, 4, 0.85, Color(0.84, 0.90, 0.80), Color(1.02, 1.04, 0.96))
+			_add_bough_card(st_l, Vector3(0.03, 3.85, -0.02), 0.0, 0.0, 1.35, 1.75, 0.12, Color(0.86, 0.90, 0.82), Color(1.04, 1.04, 0.98))
+		else:
+			_add_bough_card(st_l, Vector3(0.03, 2.95, 0.0), 0.0, 0.0, 2.45, 3.15, 0.08 if lod == 1 else 0.0, Color(0.80, 0.86, 0.78), Color(1.0, 1.02, 0.94))
+			_add_bough_card(st_l, Vector3(0.03, 2.95, 0.0), PI * 0.5, 0.0, 2.45, 3.15, 0.08 if lod == 1 else 0.0, Color(0.80, 0.86, 0.78), Color(1.0, 1.02, 0.94))
+	elif variant == 4:
+		# Young broadleaf sapling (slim forked stem + airy olive crown)
+		_add_bark_segment(st_b, Vector3(0.0, -0.28, 0.0), Vector3(0.08, 2.1, 0.05), 0.12, 0.07, sides, 0.0, 1.5)
+		_add_bark_segment(st_b, Vector3(0.08, 2.1, 0.05), Vector3(-0.18, 3.6, -0.10), 0.06, 0.03, 3, 1.5, 2.6)
+		if lod == 0:
+			_add_bark_segment(st_b, Vector3(0.08, 2.1, 0.05), Vector3(0.42, 3.4, 0.22), 0.05, 0.025, 3, 1.5, 2.5)
+			_add_bough_card(st_l, Vector3(0.0, 3.25, 0.0), 0.0, -0.18, 2.55, 2.25, 0.20, Color(0.80, 0.86, 0.74), Color(1.04, 1.04, 0.94))
+			_add_bough_card(st_l, Vector3(0.0, 3.25, 0.0), 1.55, -0.22, 2.50, 2.20, 0.20, Color(0.80, 0.86, 0.74), Color(1.04, 1.04, 0.94))
+			_add_bough_card(st_l, Vector3(0.10, 3.85, 0.06), 0.75, -0.60, 2.10, 1.95, 0.16, Color(0.86, 0.90, 0.78), Color(1.06, 1.06, 0.96))
+		else:
+			_add_bough_card(st_l, Vector3(0.0, 3.25, 0.0), 0.0, 0.0, 2.65, 2.40, 0.10 if lod == 1 else 0.0, Color(0.80, 0.84, 0.74), Color(1.0, 1.0, 0.92))
+			_add_bough_card(st_l, Vector3(0.0, 3.25, 0.0), PI * 0.5, 0.0, 2.65, 2.40, 0.10 if lod == 1 else 0.0, Color(0.80, 0.84, 0.74), Color(1.0, 1.0, 0.92))
+	else:
+		# Dead standing snag / damaged tree (weathered bark only — zero leaf overdraw!)
+		if lod == 0:
+			_add_root_flares(st_b, 3, 0.24, 0.50, 0.44)
+		_add_bark_segment(st_b, Vector3(0.0, -0.35, 0.0), Vector3(-0.14, 3.1, 0.08), 0.27, 0.18, sides, 0.0, 2.2)
+		_add_bark_segment(st_b, Vector3(-0.14, 3.1, 0.08), Vector3(0.12, 6.2, -0.10), 0.18, 0.07, sides, 2.2, 4.4)
+		if lod < 2:
+			_add_bark_segment(st_b, Vector3(-0.08, 2.9, 0.05), Vector3(0.95, 3.65, 0.35), 0.09, 0.03, 4 if lod == 0 else 3, 0.0, 1.0)
+			_add_bark_segment(st_b, Vector3(-0.02, 4.1, 0.0), Vector3(-0.88, 4.95, -0.28), 0.08, 0.025, 4 if lod == 0 else 3, 0.0, 1.0)
+		if lod == 0:
+			_add_bark_segment(st_b, Vector3(0.08, 5.1, -0.06), Vector3(0.62, 5.85, -0.38), 0.06, 0.02, 3, 0.0, 0.7)
 
 	st_b.generate_tangents()
 	st_b.commit(mesh)
 	mesh.surface_set_material(0, bark_mat)
-	st_l.commit(mesh)
-	mesh.surface_set_material(1, leaf_mat)
+	if has_leaves:
+		st_l.commit(mesh)
+		mesh.surface_set_material(1, leaf_mat)
 	return mesh
 
-static func build_bush_mesh(leaf_mat: Material) -> ArrayMesh:
-	## Low rounded woodland shrub built from 7 arched alpha-scissor leaf cards (shares foliage_broadleaf.png).
+static func build_bush_mesh(variant: int, leaf_mat: Material) -> ArrayMesh:
+	## Woodland shrubs sharing foliage_broadleaf.png (0 = rounded shrub, 1 = sparser dead bramble/bush).
 	var mesh := ArrayMesh.new()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_low := Color(0.68, 0.70, 0.64)
-	var c_hi := Color(0.96, 0.94, 0.88)
-	_add_bough_card(st, Vector3(0.0, 0.48, 0.0), 0.00, -0.22, 1.32, 0.98, 0.24, c_low, c_hi)
-	_add_bough_card(st, Vector3(0.0, 0.46, 0.0), 1.05, -0.26, 1.28, 0.96, 0.24, c_low, c_hi)
-	_add_bough_card(st, Vector3(0.0, 0.48, 0.0), 2.10, -0.20, 1.24, 0.94, 0.22, c_low, c_hi)
-	_add_bough_card(st, Vector3(0.18, 0.66, 0.10), 0.55, -0.78, 1.05, 0.86, 0.18, c_low.lightened(0.06), c_hi)
-	_add_bough_card(st, Vector3(-0.20, 0.62, -0.12), 2.65, -0.74, 1.02, 0.82, 0.18, c_low.lightened(0.04), c_hi)
-	_add_bough_card(st, Vector3(0.04, 0.42, 0.22), 1.55, -0.35, 1.12, 0.82, 0.16, c_low, c_hi)
-	_add_bough_card(st, Vector3(-0.08, 0.40, -0.22), 4.65, -0.35, 1.10, 0.80, 0.16, c_low, c_hi)
+	var c_low: Color = Color(0.68, 0.70, 0.64) if variant == 0 else Color(0.64, 0.56, 0.44)
+	var c_hi: Color = Color(0.96, 0.94, 0.88) if variant == 0 else Color(0.86, 0.76, 0.62)
+	if variant == 0:
+		_add_bough_card(st, Vector3(0.0, 0.48, 0.0), 0.00, -0.22, 1.32, 0.98, 0.24, c_low, c_hi)
+		_add_bough_card(st, Vector3(0.0, 0.46, 0.0), 1.05, -0.26, 1.28, 0.96, 0.24, c_low, c_hi)
+		_add_bough_card(st, Vector3(0.0, 0.48, 0.0), 2.10, -0.20, 1.24, 0.94, 0.22, c_low, c_hi)
+		_add_bough_card(st, Vector3(0.18, 0.66, 0.10), 0.55, -0.78, 1.05, 0.86, 0.18, c_low.lightened(0.06), c_hi)
+		_add_bough_card(st, Vector3(-0.20, 0.62, -0.12), 2.65, -0.74, 1.02, 0.82, 0.18, c_low.lightened(0.04), c_hi)
+		_add_bough_card(st, Vector3(0.04, 0.42, 0.22), 1.55, -0.35, 1.12, 0.82, 0.16, c_low, c_hi)
+		_add_bough_card(st, Vector3(-0.08, 0.40, -0.22), 4.65, -0.35, 1.10, 0.80, 0.16, c_low, c_hi)
+	else:
+		# Sparser dry/damaged woodland bush
+		_add_bough_card(st, Vector3(0.0, 0.44, 0.0), 0.35, -0.32, 1.22, 0.92, 0.26, c_low, c_hi)
+		_add_bough_card(st, Vector3(0.0, 0.42, 0.0), 1.92, -0.28, 1.16, 0.86, 0.24, c_low, c_hi)
+		_add_bough_card(st, Vector3(0.12, 0.56, -0.10), 3.45, -0.62, 0.96, 0.78, 0.20, c_low.lightened(0.04), c_hi)
+		_add_bough_card(st, Vector3(-0.14, 0.38, 0.14), 5.05, -0.45, 0.92, 0.72, 0.18, c_low, c_hi)
 	st.commit(mesh)
 	mesh.surface_set_material(0, leaf_mat)
 	return mesh
+
+static func build_fern_mesh() -> ArrayMesh:
+	## Arched 5-frond woodland fern rosette using real photographed Poly Haven fern_02 cutout.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_bot := Color(0.68, 0.70, 0.60)
+	var c_top := Color(1.0, 1.0, 0.94)
+	for i in range(5):
+		var a: float = float(i) * (TAU / 5.0)
+		var out_d := Vector3(cos(a), 0.0, sin(a))
+		var tan_v := Vector3(-sin(a), 0.0, cos(a))
+		var hw: float = 0.38
+		var r_mid: float = 0.44
+		var r_tip: float = 0.92
+		var p_bl := -tan_v * (hw * 0.42) + Vector3(0.0, 0.02, 0.0)
+		var p_br :=  tan_v * (hw * 0.42) + Vector3(0.0, 0.02, 0.0)
+		var p_ml := out_d * r_mid - tan_v * hw + Vector3(0.0, 0.46, 0.0)
+		var p_mr := out_d * r_mid + tan_v * hw + Vector3(0.0, 0.46, 0.0)
+		var p_tl := out_d * r_tip - tan_v * (hw * 0.72) + Vector3(0.0, 0.34, 0.0)
+		var p_tr := out_d * r_tip + tan_v * (hw * 0.72) + Vector3(0.0, 0.34, 0.0)
+		var n := (Vector3.UP + out_d * 0.28).normalized()
+		var c_mid := c_bot.lerp(c_top, 0.55)
+		_add_tri_vcols(st, p_ml, Vector2(0.0, 0.45), c_mid, p_mr, Vector2(1.0, 0.45), c_mid, p_br, Vector2(1.0, 1.0), c_bot, n)
+		_add_tri_vcols(st, p_ml, Vector2(0.0, 0.45), c_mid, p_br, Vector2(1.0, 1.0), c_bot, p_bl, Vector2(0.0, 1.0), c_bot, n)
+		_add_tri_vcols(st, p_tl, Vector2(0.0, 0.0), c_top, p_tr, Vector2(1.0, 0.0), c_top, p_mr, Vector2(1.0, 0.45), c_mid, n)
+		_add_tri_vcols(st, p_tl, Vector2(0.0, 0.0), c_top, p_mr, Vector2(1.0, 0.45), c_mid, p_ml, Vector2(0.0, 0.45), c_mid, n)
+	return st.commit()
+
+static func build_branch_mesh() -> ArrayMesh:
+	## Low fallen forked branch cluster reusing existing bark PBR texture (0 extra VRAM).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_bark_segment(st, Vector3(-0.78, 0.02, -0.06), Vector3(0.74, 0.06, 0.08), 0.055, 0.028, 4, 0.0, 1.6)
+	_add_bark_segment(st, Vector3(0.08, 0.04, 0.02), Vector3(0.48, 0.14, -0.34), 0.032, 0.015, 3, 0.0, 0.8)
+	_add_bark_segment(st, Vector3(-0.22, 0.03, -0.02), Vector3(-0.56, 0.10, 0.28), 0.028, 0.014, 3, 0.0, 0.7)
+	st.generate_tangents()
+	return st.commit()
+
+static func build_stone_patch_mesh() -> ArrayMesh:
+	## Small cluster of low flat weathered fieldstones reusing rock_albedo.jpg (0 extra VRAM).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_box(st, Vector3(0.0, 0.05, 0.0), Vector3(0.44, 0.12, 0.36), Color(0.88, 0.86, 0.82), 1.0)
+	_add_box(st, Vector3(0.32, 0.035, 0.18), Vector3(0.28, 0.09, 0.24), Color(0.78, 0.77, 0.74), 1.0)
+	_add_box(st, Vector3(-0.28, 0.03, -0.20), Vector3(0.24, 0.08, 0.20), Color(0.82, 0.79, 0.75), 1.0)
+	return st.commit()
+
+static func build_debris_mesh() -> ArrayMesh:
+	## Low ground-hugging fallen leaf/litter scatter cards sharing foliage_broadleaf.png (0 extra VRAM).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var col := Color(0.86, 0.82, 0.76)
+	var q_offsets := [
+		Vector3(0.0, 0.015, 0.0),
+		Vector3(0.36, 0.02, -0.22),
+		Vector3(-0.34, 0.018, 0.24)
+	]
+	for i in range(q_offsets.size()):
+		var o: Vector3 = q_offsets[i]
+		var yaw: float = float(i) * 1.9
+		var b := Basis(Vector3.UP, yaw)
+		var sz: float = 0.48 if i == 0 else 0.38
+		var p0 := o + b * Vector3(-sz, 0.0, -sz)
+		var p1 := o + b * Vector3( sz, 0.0, -sz)
+		var p2 := o + b * Vector3( sz, 0.02,  sz)
+		var p3 := o + b * Vector3(-sz, 0.02,  sz)
+		_add_tri_uv(st, p0, Vector2(0.0, 0.0), p1, Vector2(1.0, 0.0), p2, Vector2(1.0, 1.0), Vector3.UP, col)
+		_add_tri_uv(st, p0, Vector2(0.0, 0.0), p2, Vector2(1.0, 1.0), p3, Vector2(0.0, 1.0), Vector3.UP, col)
+	return st.commit()
 
 static func build_grass_tuft_mesh() -> ArrayMesh:
 	## 3 crossed grass cards (6 tris total) for subtle clearing & road-verge depth.

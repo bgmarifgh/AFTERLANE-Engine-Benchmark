@@ -246,3 +246,140 @@ Strictly local single-session prototype (no multiplayer, auth, backend, or fake 
   6. Note that `visibility_range_end` uses a `+46 m` half-diagonal margin on `64 m` chunks so corner grass/bushes never pop out early; if fine-grained per-tuft fading is desired in E2, split small vegetation into `8×8` (`32 m`) chunks.
 
 > **Verification Status:** Static checks passed (`0` errors across all 10 GDScript files, `terrain_e1.gdshader`, 7 GLBs, 19 textures, `project.godot`, `export_presets.cfg`, and `godot-build.yml`). **v0.5.0-e1 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
+
+---
+
+## 11. v0.6.0-e2 — Environment Phase E2 (Wilderness Expansion)
+
+### Scope & Preserved Systems
+- Extends active sector `(0, 0)` (`256 m × 256 m`, deterministic seed `133742`) without recreating E1 or modifying `survivor.glb` (`2,558,268` bytes), v0.4.1 idle animations, touch controls, `Bag` drawer, campfire/pickups, terrain shader, dirt-and-gravel road, or the `120 s` day/night cycle.
+- **Strict E2 scope:** No chopping/harvesting actions, crafting, inventory changes, weather, multiplayer, or town buildings. Tree harvesting **metadata only** is stored (`id`, `species_name`, `maturity`, `harvestable`, `wood_yield`, `chop_hp`, `stump_variant`, `state`) plus spatial lookup helper `WorldLayout.find_nearest_tree_meta(pos, max_dist)`.
+
+### Deterministic Forest Distribution & Mesh Variants (`world_layout.gd` + `mesh_factory.gd`)
+Trees are rejection-sampled around `6` dense `GROVE_CENTERS` (`woodland_density(x, z)`) with `3` carved sunlit `GLADE_CLEARINGS`, slight natural trunk lean (`tilt_x`/`tilt_z` ±`0.045 rad`), soft minimum spacing (`2.6 m` dense / `3.6 m` open), and `0` shelter/road/trail violations (`0` placement fallbacks).
+
+| Tree Variant | Count (Seed `133742`) | Share | LOD0 Tris (Bark+Leaf) | LOD1 Tris (Bark+Leaf) | LOD2 Tris (Bark+Leaf) | Notes |
+|---|---:|---:|---:|---:|---:|---|
+| `[0]` Mature spruce | `212` | `27.9%` | `56 + 36 = 92` | `16 + 16 = 32` | `12 + 8 = 20` | 4 root flares (`LOD0`), drooping whorls |
+| `[1]` Mature Scots pine | `185` | `24.3%` | `64 + 24 = 88` | `16 + 8 = 24` | `12 + 8 = 20` | 3 root flares (`LOD0`), bare lower trunk |
+| `[2]` Mature broadleaf | `115` | `15.1%` | `60 + 20 = 80` | `16 + 8 = 24` | `12 + 8 = 20` | 4 root flares (`LOD0`), forked limbs |
+| `[3]` Young conifer sapling | `113` | `14.9%` | `12 + 20 = 32` | `8 + 8 = 16` | `6 + 8 = 14` | Smaller scale (`0.72–1.18×`) |
+| `[4]` Young broadleaf sapling | `56` | `7.4%` | `24 + 12 = 36` | `14 + 8 = 22` | `12 + 8 = 20` | Slim forked stem, airy crown |
+| `[5]` Dead standing snag | `79` | `10.4%` | `70 + 0 = 70` | `28 + 0 = 28` | `12 + 0 = 12` | Bleached bark only — **0 leaf overdraw** |
+| **Total** | **`760`** | **`100%`** | — | — | — | `4×4` chunk counts: `32–60` trees/chunk |
+
+Additional E2 environment layers:
+
+| Layer | Count | Variants / Asset | Chunking | Collision | Tris / Instance |
+|---|---:|---|---|---|---|
+| Boulders / rocks | `145` | `boulder_01.glb` / `lod1` | `4×4` (`64 m`) | Yes (`max(sx,sz)*0.72`) | `760` / `194` |
+| Fallen logs | `34` | `dead_tree_trunk.glb` (slope-pitched) | `4×4` (`64 m`) | Yes (3-circle proxy) | `1,116` |
+| Forest stumps | `44` | `tree_stump_01.glb` | `4×4` (`64 m`) | Yes (`0.56*s`) | `985` |
+| Woodland bushes | `185` | `2` (`broadleaf shrub` / `dry bramble`) | `4×4` (`64 m`) | Yes (`0.44*s`) | `28` / `16` |
+| Woodland ferns | `260` | New `foliage_fern.png` (5-frond rosette) | `8×8` (`32 m`) | **None** | `20` |
+| Grass tufts | `460` | `foliage_grass.png` (3 crossed cards) | `8×8` (`32 m`) | **None** | `6` |
+| Fallen branches | `180` | Bark PBR reuse (`0` extra VRAM) | `8×8` (`32 m`) | **None** | `20` |
+| Stone patches | `140` | `rock_albedo.jpg` reuse (`0` extra VRAM) | `8×8` (`32 m`) | **None** | `36` |
+| Leaf/litter debris | `240` | `foliage_broadleaf.png` reuse (`0` extra VRAM) | `8×8` (`32 m`) | **None** | `6` |
+
+### 3-Tier LOD & Visibility Distance Strategy (`main.gd`)
+All chunk radii include exact half-diagonal safety margins (`+46 m` for `64 m` chunks; `+23 m` for `32 m` micro-chunks) so edge instances never pop out under the player's feet. Only nearby `LOD0` tree chunks cast directional shadows.
+
+| Category | `Low` (`70%` res, Shd OFF) | `Bal` default (`80%` res, `512px` @ `52 m`) | `High` (`100%` res, `1024px` @ `85 m`) |
+|---|---|---|---|
+| Trees `LOD0` / `LOD1` / `LOD2` | `26 m` / `62 m` / `145 m` | `40 m` / `92 m` / `190 m` | `54 m` / `122 m` / `230 m` |
+| Rocks `LOD0` / Max | `24 m` / `52 m` | `32 m` / `74 m` | `44 m` / `106 m` |
+| Fallen logs & stumps | `48 m` | `76 m` | `108 m` |
+| Bushes (`2` variants) | `38 m` | `58 m` | `82 m` |
+| Ferns (`32 m` micro-chunks) | `20 m` | `34 m` | `48 m` |
+| Grass (`32 m` micro-chunks) | **OFF (`0 m`)** | `36 m` | `52 m` |
+| Ground details (branches/stones/debris) | **OFF (`0 m`)** | `26 m` | `40 m` |
+| Exponential fog density | `0.0056` | `0.0046` | `0.0040` |
+
+### Asset Payload & Honest E1 vs E2 Comparison
+- **7 `.glb` props:** `1,039.0 KB` (`1.01 MB`, unchanged from E1).
+- **20 textures:** `2.845 MiB` on disk (`+75.4 KB` vs E1 for `foliage_fern.png`, Poly Haven CC0 `fern_02`).
+- **Character:** `survivor.glb` (`2,558,268` bytes, unchanged).
+
+| Metric | E1 (`v0.5.0-e1`) | E2 (`v0.6.0-e2`) | Delta |
+|---|---:|---:|---|
+| Trees (variants) | `500` (`3` species, 2 LODs) | **`760`** (`6` variants, 3 LODs) | `+260` trees, `+1` far LOD tier, root flares & snags |
+| Rocks | `100` | **`145`** | `+45` |
+| Fallen logs / stumps | `1` / `1` (hero only) | **`34` / `44`** (+ hero props) | `+33` / `+43` instanced |
+| Bushes | `110` (`1` variant) | **`185`** (`2` variants) | `+75` |
+| Ferns / branches / stones / debris | `0` | **`260` / `180` / `140` / `240`** | Micro-chunked `8×8`, zero collision |
+| Grass tufts | `320` (`4×4` chunks) | **`460`** (`8×8` micro-chunks) | `+140`, tighter culling radius |
+| Forest walking trails | `1` short NW trail | **`3` full woodland trails** + NW link | Connected glades & ridge loop |
+| Env textures on disk | `19` (`2.77 MiB`) | **`20`** (`2.845 MiB`) | `+75.4 KB` (`foliage_fern.png`) |
+| Avg FPS / 1% Low / VRAM (Redmi Note 7 Pro) | **Not tested** | **Not tested** | **No fabricated numbers — run CI APK on device** |
+
+### Known Limitations
+- Godot `4.4.1` is **not installed locally** — no local engine render, screenshot, desktop FPS, or APK export exists.
+- **`v0.6.0-e2` has NOT been built in GitHub Actions or physically tested on the Redmi Note 7 Pro.** Adreno 612 alpha-scissor overdraw in `dense_forest` (6 tree variants + bushes + ferns + grass + debris) MUST be measured using the new `open_vs_dense_forest` telemetry fields.
+- Fallen logs, stumps, branches, stone patches, and debris are currently visual/collision static props; no harvesting/chopping loop or sound/wind sway is active yet.
+- Tree `MultiMesh` batches draw per species per chunk (up to 6 variants × visible chunks); if draw-call count exceeds target on Adreno 612, E3 can tighten `tree_lod0_end` or merge dead/young bark material draws.
+- `terrain_e1.gdshader` remains `7` samplers (`diffuse_lambert`, `specular_disabled`).
+
+> **Verification Status:** Static checks passed (`0` errors, `0` warnings across all 10 GDScript files, `terrain_e1.gdshader`, 7 GLBs, 20 textures, `project.godot`, `export_presets.cfg`, `godot-build.yml`, and Python deterministic layout simulation). **v0.6.0-e2 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
+
+---
+
+## 12. v0.7.0-e3 — Environment Phase E3 (Abandoned Town + Drivable Car)
+
+### Scope & Preserved Systems
+- Extends active sector `(0, 0)` (`256 m × 256 m`, deterministic seed `133742`) without recreating E1/E2 or modifying `survivor.glb` (`2,558,268` bytes), v0.4.1 21-state idle animations, on-foot joystick/camera/touch controls, `Bag` drawer, campfire/pickups, E1 dirt-and-gravel road, E2 wilderness (`760` trees, `6` variants, trails, props), or the `120 s` day/night cycle.
+- **Strict E3 scope:** No E4 systems (no inventory expansion, crafting, multiplayer, weapons, or combat).
+
+### Abandoned Town — Millbrook Crossing (`godot/scripts/town_builder.gd`)
+Connected seamlessly to the eastern road (`x=34..114`) on a smoothly graded `1.25 m` elevation plateau (`18 m` ramp). All town geometry is batched into **`9` static meshes** (`TownRoadsAsphalt`, `TownConcrete`, `TownSiding`, `TownBrick`, `TownTimberProps`, `TownRoofsMetal`, `TownWindowsGlass`, `TownOverheadCables`, `TownWreckedVehicles`) plus **`5` weathered sign boards** (`14` nodes total) to minimize GL Compatibility draw calls on Adreno 612. Tangent generation is skipped for normal-less meshes (glass, cables, wreck paint).
+
+| Structure | Type | Location `(x, z)` | Footprint / Doorway | Notes |
+|---|---|---|---|---|
+| `House_A` | **Enterable** (residential) | `(53.0, 2.5)` | `10.0 × 8.0 m` / `2.0 m` door | Porch, room divider, table, chair, counter, bed, crate |
+| `House_B` | **Enterable** (residential) | `(89.0, 30.5)` | `11.0 × 8.5 m` / `2.2 m` door | Boarded front window, porch, shelf, table, cot, crate |
+| `Shop_Main` | **Enterable** (commercial) | `(89.0, 2.8)` | `12.0 × 8.5 m` / `2.6 m` door | *MILLBROOK GROCERY*, checkout counter, 2 shelving aisles, crates |
+| `Community_Hall` | Exterior (public) | `(53.0, 31.5)` | `14.0 × 10.0 m` (2-story) | *COMMUNITY HALL*, brick facade, concrete steps, solid collider |
+| `Garage_Workshop` | Exterior (service) | `(60.5, -5.0)` | `10.0 × 8.5 m` | Roll-up bay door, asphalt apron, solid collider |
+| `House_C` | Exterior (residential) | `(105.0, 28.0)` | `8.4 × 7.4 m` | Gable roof cottage, solid collider |
+| `Shed_Store` | Exterior (storage) | `(42.5, 4.2)` | `5.4 × 4.4 m` | Timber shed, solid collider |
+
+Additional town elements:
+- Paved main road (`x=34..114`) with damaged patches, dashed centerline, curbs/sidewalks, and north-south cross-street (`x=71`).
+- Split-rail yard fences & low concrete courtyard wall with open gates aligned to building entrances.
+- `12` utility poles (all verified clear of asphalt lanes at `5.03–6.36 m` from centerline) with streetlight hoods and drooping catenary cables.
+- `3` abandoned parked wrecks (olive sedan, navy hatchback tucked to south curb, oxidized maroon pickup) with 2-circle colliders.
+- `5` crisp weathered signs (`SignMillbrook` placed north of west road entrance at `(34.5, 10.0)`, `SignGrocery`, `SignCommunity`, `StopSign_NW`, `StopSign_SE`).
+
+### Drivable Passenger Car (`godot/scripts/drivable_car.gd`)
+- **Controller choice:** Custom 4-wheel analytical-ground suspension controller sampling `WorldLayout.sample_height(...)` at each wheel contact (`FL/FR/RL/RR`), resolving **6-circle chassis collision** via `WorldLayout.resolve_vehicle_collision(...)`, preventing rollovers with clamped pitch/roll (`±15°`/`±11°`), and avoiding `VehicleBody3D` jitter at `30 Hz` physics.
+- **Handling:** Surface-dependent traction/top speed (`asphalt`: `19.2 m/s`, `gravel`: `15.0 m/s`, `grass`: `12.2 m/s`, `reverse`: `6.2 m/s`), speed-dependent steering (`±32°` low → `±11°` high), slope gravity contribution, park-brake hold when unoccupied, manual `Recover` to nearest road, and **Chase / Cabin** camera toggle.
+- **Visuals & Audio:** Weathered slate-blue hatchback/sedan (`4.38 × 1.82 × 1.44 m`) with rotating/steering wheels, suspension travel, visible interior & rotating steering wheel, exact FK-solved seated driver pose (`player_character.gd`), toggleable unshadowed `SpotLight3D` headlights (disabled on `Low` preset), brake/reverse taillights, and original procedural `2.0 s` WAV engine & tire loops (`86.2 KB` total, `22,050` frames matching `loop_end`).
+
+### Asset Payload & Honest E2 vs E3 Comparison
+| Metric | E2 (`v0.6.0-e2`) | E3 (`v0.7.0-e3`) | Delta |
+|---|---:|---:|---|
+| Environment GLBs / textures | `7` (`1.01 MB`) / `20` (`2.845 MiB`) | `7` (`1.01 MB`) / `20` (`2.845 MiB`) | Unchanged |
+| Town textures & signs | `0` | **`7` (`289.4 KB`)** | Asphalt, siding, brick + 4 signs |
+| Vehicle WAV audio loops | `0` | **`2` (`86.2 KB`)** | Original procedural engine + tire loops |
+| Town static draw nodes | `0` | **`9` batched meshes + `5` signs** | Millbrook Crossing (`3` enterable interiors) |
+| Drivable vehicle | None | **`1` custom 4-wheel car** | Drives across E1/E2/E3 world |
+| Character (`survivor.glb`) | `2,558,268` B | `2,558,268` B | Unchanged (+ seated driver pose) |
+| Avg FPS / 1% Low / VRAM (Redmi Note 7 Pro) | **Not tested** | **Not tested** | **No fabricated numbers — run CI APK on device** |
+
+### Known Limitations
+- Godot `4.4.1` is **not installed locally** — no local engine render, screenshot, desktop FPS, or APK export exists.
+- **`v0.7.0-e3` has NOT been built in GitHub Actions or physically tested on the Redmi Note 7 Pro.** Measure open clearing vs dense forest vs town vs driving using the new `town_vs_forest_driving` telemetry JSON fields.
+- Enterable buildings currently use static interior furniture boxes and do not have animated doors or interior lighting probes.
+- Car headlights disable their dynamic `SpotLight3D` beams on the `Low` quality preset (emissive lenses remain visible).
+- Parked car physics pauses when speed drops below `0.02 m/s` to avoid idle CPU cost.
+
+### Redmi Note 7 Pro Physical-Device Test Checklist (E3)
+1. Run **Actions → Build Godot 4 Android Debug APK** (`.github/workflows/godot-build.yml`) and install `afterlane-godot-debug.apk` (`v0.7.0-e3`, `versionCode 8`).
+2. Confirm on-foot controls, joystick, `Bag`, campfire, and pickups still work at the E1 shelter/clearing.
+3. Follow the eastern road into **Millbrook Crossing** (`x=34..114`), verify terrain continuity, sign readability, and walk inside all 3 enterable buildings (`House_A`, `House_B`, `Shop_Main`) to check doorways and interior collisions.
+4. Walk up to the slate-blue sedan (`x=61.5, z=18.0`), tap `Interact` to enter, and verify simultaneous multi-touch steering (`◀`/`▶`) + `GAS`/`BRK`/`REV`, speedometer, audio pitch/volume, `Chase`/`Cabin` camera switch, `Lights`, `Recover`, and `Exit` restoring on-foot controls cleanly.
+5. Drive back west along the E1 dirt-and-gravel road, off-road on grass, and onto gentle hills; test `Qual: Low / Bal / High` presets and tap `JSON` after a short drive/walk to export `afterlane_slice_<unix>.json` for honest E3 profiling (`town_vs_forest_driving`).
+
+> **Verification Status:** Static checks passed (`0` errors across all 12 GDScript files, cross-script signatures/signals, `289.4 KB` town textures, `86.2 KB` WAV loops, `project.godot` / `export_presets.cfg` version sync, and exact `WorldLayout.road_center_z(x)` clearance checks). **v0.7.0-e3 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
+
+

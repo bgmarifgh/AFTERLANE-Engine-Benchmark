@@ -14,9 +14,21 @@ signal use_ration_pressed
 signal use_water_pressed
 signal use_medkit_pressed
 signal user_interacted
+signal exit_vehicle_pressed
+signal vehicle_cam_pressed
+signal toggle_headlights_pressed
+signal recover_vehicle_pressed
 
 var move_vector: Vector2 = Vector2.ZERO
 var sprint_active: bool = false
+
+var drive_left: float = 0.0
+var drive_right: float = 0.0
+var drive_throttle: float = 0.0
+var drive_brake: float = 0.0
+var drive_reverse: float = 0.0
+var _driving_mode: bool = false
+var _is_fp_saved: bool = false
 
 var _metrics_panel: PanelContainer
 var _metrics_label: Label
@@ -44,6 +56,22 @@ var _drink_btn: Button
 var _heal_btn: Button
 var _bag_open: bool = false
 
+var _vitals_panel: PanelContainer
+var _joy_base: Control
+var _row_top: HBoxContainer
+var _row_bot: HBoxContainer
+
+var _drive_left_panel: HBoxContainer
+var _drive_right_panel: VBoxContainer
+var _speedo_panel: PanelContainer
+var _speed_value_label: Label
+var _gear_label: Label
+var _surface_label: Label
+var _rpm_bar: ProgressBar
+var _rpm_fill: StyleBoxFlat
+var _drive_cam_btn: Button
+var _lights_btn: Button
+
 var _zoom_out_btn: Button
 var _zoom_in_btn: Button
 var _cam_btn: Button
@@ -69,6 +97,10 @@ var _touch_buttons: Array[Dictionary] = []
 var _active_btn_touches: Dictionary = {} # touch_index: int -> entry: Dictionary
 var _last_btn_fire_ms: Dictionary = {}   # id: String -> int
 var _last_touch_fire_ms: Dictionary = {} # id: String -> int
+var _drive_hold_buttons: Array[Dictionary] = [] # {btn: Button, id: String}
+var _held_drive_touches: Dictionary = {} # touch_index: int -> entry: Dictionary
+var _held_drive_mouse: Dictionary = {}   # id: String -> bool
+var _last_drive_touch_ms: Dictionary = {} # id: String -> int
 
 func _ready() -> void:
 	_build_ui()
@@ -174,7 +206,7 @@ func _build_ui() -> void:
 	_metrics_panel.add_child(mbox)
 
 	var mtitle := Label.new()
-	mtitle.text = "AFTERLANE v0.5.0-e1 · GODOT 4.4.1 (GL Compat)"
+	mtitle.text = "AFTERLANE v0.7.0-e3 · GODOT 4.4.1 (GL Compat)"
 	mtitle.add_theme_font_size_override("font_size", 11)
 	mtitle.modulate = Color(0.95, 0.72, 0.30)
 	mbox.add_child(mtitle)
@@ -298,46 +330,46 @@ func _build_ui() -> void:
 	root.add_child(_prompt_label)
 
 	# --- Bottom-left: Survival Vitals + Virtual Joystick ---
-	var vitals_panel := PanelContainer.new()
-	vitals_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	vitals_panel.offset_left = 18
-	vitals_panel.offset_right = 198
-	vitals_panel.offset_top = -224
-	vitals_panel.offset_bottom = -152
-	vitals_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vitals_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.11, 0.72), Color(0.42, 0.46, 0.50, 0.45), 8, 7))
-	root.add_child(vitals_panel)
+	_vitals_panel = PanelContainer.new()
+	_vitals_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_vitals_panel.offset_left = 18
+	_vitals_panel.offset_right = 198
+	_vitals_panel.offset_top = -224
+	_vitals_panel.offset_bottom = -152
+	_vitals_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vitals_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.11, 0.72), Color(0.42, 0.46, 0.50, 0.45), 8, 7))
+	root.add_child(_vitals_panel)
 
 	var vbox_v := VBoxContainer.new()
 	vbox_v.add_theme_constant_override("separation", 4)
 	vbox_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vitals_panel.add_child(vbox_v)
+	_vitals_panel.add_child(vbox_v)
 	_hp_bar = _make_stat_bar(vbox_v, "HP", Color(0.84, 0.28, 0.26))
 	_st_bar = _make_stat_bar(vbox_v, "ST", Color(0.90, 0.70, 0.22))
 	_fd_bar = _make_stat_bar(vbox_v, "FD", Color(0.55, 0.72, 0.34))
 	_wt_bar = _make_stat_bar(vbox_v, "WT", Color(0.24, 0.66, 0.82))
 
-	var joy_base := Control.new()
-	joy_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	joy_base.offset_left = 22
-	joy_base.offset_right = 138
-	joy_base.offset_top = -138
-	joy_base.offset_bottom = -22
-	joy_base.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(joy_base)
+	_joy_base = Control.new()
+	_joy_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_joy_base.offset_left = 22
+	_joy_base.offset_right = 138
+	_joy_base.offset_top = -138
+	_joy_base.offset_bottom = -22
+	_joy_base.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_joy_base)
 
 	var base_bg := Panel.new()
 	base_bg.size = Vector2(116, 116)
 	base_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	base_bg.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.11, 0.15, 0.38), Color(0.85, 0.80, 0.68, 0.28), 58, 0))
-	joy_base.add_child(base_bg)
+	_joy_base.add_child(base_bg)
 
 	_joy_knob = ColorRect.new()
 	_joy_knob.size = Vector2(40, 40)
 	_joy_knob.position = Vector2(38, 38)
 	_joy_knob.color = Color(0.89, 0.60, 0.17, 0.76)
 	_joy_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	joy_base.add_child(_joy_knob)
+	_joy_base.add_child(_joy_knob)
 
 	# --- Bottom-right: Bag Drawer (hidden until toggled) ---
 	_bag_panel = PanelContainer.new()
@@ -379,57 +411,224 @@ func _build_ui() -> void:
 	use_row.add_child(_heal_btn)
 
 	# --- Bottom-right: Two Compact Control Rows ---
-	var row_top := HBoxContainer.new()
-	row_top.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	row_top.offset_left = -18
-	row_top.offset_right = -18
-	row_top.offset_top = -126
-	row_top.offset_bottom = -78
-	row_top.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	row_top.add_theme_constant_override("separation", 6)
-	row_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(row_top)
+	_row_top = HBoxContainer.new()
+	_row_top.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_row_top.offset_left = -18
+	_row_top.offset_right = -18
+	_row_top.offset_top = -126
+	_row_top.offset_bottom = -78
+	_row_top.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_row_top.add_theme_constant_override("separation", 6)
+	_row_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_row_top)
 
 	_zoom_out_btn = _make_button("-", Vector2(48, 48))
 	_register_button(_zoom_out_btn, func(): zoom_delta.emit(1.6), "zoom_out")
-	row_top.add_child(_zoom_out_btn)
+	_row_top.add_child(_zoom_out_btn)
 
 	_zoom_in_btn = _make_button("+", Vector2(48, 48))
 	_register_button(_zoom_in_btn, func(): zoom_delta.emit(-1.6), "zoom_in")
-	row_top.add_child(_zoom_in_btn)
+	_row_top.add_child(_zoom_in_btn)
 
 	_cam_btn = _make_button("TP Cam", Vector2(72, 48))
 	_register_button(_cam_btn, func(): toggle_camera_pressed.emit(), "cam_toggle")
-	row_top.add_child(_cam_btn)
+	_row_top.add_child(_cam_btn)
 
 	var bag_btn := _make_button("Bag", Vector2(60, 48))
 	_register_button(bag_btn, _toggle_bag, "bag")
-	row_top.add_child(bag_btn)
+	_row_top.add_child(bag_btn)
 
-	var row_bot := HBoxContainer.new()
-	row_bot.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	row_bot.offset_left = -18
-	row_bot.offset_right = -18
-	row_bot.offset_top = -70
-	row_bot.offset_bottom = -22
-	row_bot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	row_bot.add_theme_constant_override("separation", 8)
-	row_bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(row_bot)
+	_row_bot = HBoxContainer.new()
+	_row_bot.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_row_bot.offset_left = -18
+	_row_bot.offset_right = -18
+	_row_bot.offset_top = -70
+	_row_bot.offset_bottom = -22
+	_row_bot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_row_bot.add_theme_constant_override("separation", 8)
+	_row_bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_row_bot)
 
 	_sprint_btn = _make_button("Sprint", Vector2(68, 48))
 	_register_button(_sprint_btn, _toggle_sprint, "sprint")
-	row_bot.add_child(_sprint_btn)
+	_row_bot.add_child(_sprint_btn)
 
 	var jump_btn := _make_button("Jump", Vector2(62, 48))
 	_register_button(jump_btn, func(): jump_pressed.emit(), "jump")
-	row_bot.add_child(jump_btn)
+	_row_bot.add_child(jump_btn)
 
 	_interact_btn = _make_button("Interact", Vector2(94, 48))
 	_interact_style = _make_panel_style(Color(0.10, 0.13, 0.16, 0.84), Color(0.50, 0.54, 0.58, 0.55), 8, 6)
 	_interact_btn.add_theme_stylebox_override("normal", _interact_style)
 	_register_button(_interact_btn, func(): interact_pressed.emit(), "interact")
-	row_bot.add_child(_interact_btn)
+	_row_bot.add_child(_interact_btn)
+
+	_build_driving_ui(root)
+
+func _register_drive_hold(btn: Button, id: String) -> void:
+	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	var entry := {"btn": btn, "id": id}
+	_drive_hold_buttons.append(entry)
+	btn.button_down.connect(func():
+		for k in _held_drive_touches.keys():
+			var te: Dictionary = _held_drive_touches[k]
+			if str(te["id"]) == id:
+				return
+		if Time.get_ticks_msec() - int(_last_drive_touch_ms.get(id, -1000)) < TOUCH_EMU_SUPPRESS_MS:
+			return
+		_held_drive_mouse[id] = true
+		_recompute_drive_holds()
+	)
+	btn.button_up.connect(func():
+		_held_drive_mouse.erase(id)
+		_recompute_drive_holds()
+	)
+
+func _build_driving_ui(root: Control) -> void:
+	# --- Driving Bottom-Left: Steering buttons ---
+	_drive_left_panel = HBoxContainer.new()
+	_drive_left_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_drive_left_panel.offset_left = 20
+	_drive_left_panel.offset_right = 190
+	_drive_left_panel.offset_top = -92
+	_drive_left_panel.offset_bottom = -20
+	_drive_left_panel.add_theme_constant_override("separation", 12)
+	_drive_left_panel.visible = false
+	_drive_left_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_drive_left_panel)
+
+	var left_btn := _make_button("◀", Vector2(78, 68))
+	left_btn.add_theme_font_size_override("font_size", 22)
+	_register_drive_hold(left_btn, "left")
+	_drive_left_panel.add_child(left_btn)
+
+	var right_btn := _make_button("▶", Vector2(78, 68))
+	right_btn.add_theme_font_size_override("font_size", 22)
+	_register_drive_hold(right_btn, "right")
+	_drive_left_panel.add_child(right_btn)
+
+	# --- Driving Bottom-Center: Compact Speedometer ---
+	_speedo_panel = PanelContainer.new()
+	_speedo_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_speedo_panel.offset_left = -92
+	_speedo_panel.offset_right = 92
+	_speedo_panel.offset_top = -92
+	_speedo_panel.offset_bottom = -18
+	_speedo_panel.visible = false
+	_speedo_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_speedo_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.11, 0.84), Color(0.89, 0.60, 0.17, 0.60), 10, 7))
+	root.add_child(_speedo_panel)
+
+	var sp_col := VBoxContainer.new()
+	sp_col.add_theme_constant_override("separation", 2)
+	sp_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_speedo_panel.add_child(sp_col)
+
+	var sp_top := HBoxContainer.new()
+	sp_top.add_theme_constant_override("separation", 8)
+	sp_top.alignment = BoxContainer.ALIGNMENT_CENTER
+	sp_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sp_col.add_child(sp_top)
+
+	_speed_value_label = Label.new()
+	_speed_value_label.text = "0"
+	_speed_value_label.add_theme_font_size_override("font_size", 24)
+	_speed_value_label.modulate = Color(0.96, 0.94, 0.88)
+	sp_top.add_child(_speed_value_label)
+
+	var sp_unit_col := VBoxContainer.new()
+	sp_unit_col.add_theme_constant_override("separation", 0)
+	sp_unit_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sp_top.add_child(sp_unit_col)
+
+	_gear_label = Label.new()
+	_gear_label.text = "G:N"
+	_gear_label.add_theme_font_size_override("font_size", 11)
+	_gear_label.modulate = Color(0.95, 0.72, 0.30)
+	sp_unit_col.add_child(_gear_label)
+
+	var kmh_lbl := Label.new()
+	kmh_lbl.text = "KM/H"
+	kmh_lbl.add_theme_font_size_override("font_size", 10)
+	kmh_lbl.modulate = Color(0.72, 0.76, 0.80)
+	sp_unit_col.add_child(kmh_lbl)
+
+	_rpm_bar = ProgressBar.new()
+	_rpm_bar.min_value = 0.0
+	_rpm_bar.max_value = 1.0
+	_rpm_bar.value = 0.18
+	_rpm_bar.show_percentage = false
+	_rpm_bar.custom_minimum_size = Vector2(156, 6)
+	_rpm_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_rpm_bar.add_theme_stylebox_override("background", _make_panel_style(Color(0.04, 0.05, 0.07, 0.85), Color(0.30, 0.32, 0.35, 0.45), 3, 0))
+	_rpm_fill = StyleBoxFlat.new()
+	_rpm_fill.bg_color = Color(0.32, 0.80, 0.48)
+	_rpm_fill.set_corner_radius_all(3)
+	_rpm_bar.add_theme_stylebox_override("fill", _rpm_fill)
+	sp_col.add_child(_rpm_bar)
+
+	_surface_label = Label.new()
+	_surface_label.text = "ASPHALT"
+	_surface_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_surface_label.add_theme_font_size_override("font_size", 10)
+	_surface_label.modulate = Color(0.78, 0.82, 0.84)
+	sp_col.add_child(_surface_label)
+
+	# --- Driving Bottom-Right: Secondary row + Pedals (REV, BRK, GAS) ---
+	_drive_right_panel = VBoxContainer.new()
+	_drive_right_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_drive_right_panel.offset_left = -18
+	_drive_right_panel.offset_right = -18
+	_drive_right_panel.offset_top = -146
+	_drive_right_panel.offset_bottom = -20
+	_drive_right_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_drive_right_panel.add_theme_constant_override("separation", 8)
+	_drive_right_panel.visible = false
+	_drive_right_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_drive_right_panel)
+
+	var util_row := HBoxContainer.new()
+	util_row.alignment = BoxContainer.ALIGNMENT_END
+	util_row.add_theme_constant_override("separation", 6)
+	util_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_drive_right_panel.add_child(util_row)
+
+	var rec_btn := _make_button("Recover", Vector2(68, 48))
+	_register_button(rec_btn, func(): recover_vehicle_pressed.emit(), "drive_recover")
+	util_row.add_child(rec_btn)
+
+	_lights_btn = _make_button("Lights:OFF", Vector2(76, 48))
+	_register_button(_lights_btn, func(): toggle_headlights_pressed.emit(), "drive_lights")
+	util_row.add_child(_lights_btn)
+
+	_drive_cam_btn = _make_button("Chase", Vector2(62, 48))
+	_register_button(_drive_cam_btn, func(): vehicle_cam_pressed.emit(), "drive_cam")
+	util_row.add_child(_drive_cam_btn)
+
+	var exit_btn := _make_button("Exit", Vector2(58, 48))
+	exit_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.46, 0.18, 0.14, 0.86), Color(0.92, 0.48, 0.38, 0.82), 8, 6))
+	_register_button(exit_btn, func(): exit_vehicle_pressed.emit(), "drive_exit")
+	util_row.add_child(exit_btn)
+
+	var pedal_row := HBoxContainer.new()
+	pedal_row.alignment = BoxContainer.ALIGNMENT_END
+	pedal_row.add_theme_constant_override("separation", 8)
+	pedal_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_drive_right_panel.add_child(pedal_row)
+
+	var rev_btn := _make_button("REV", Vector2(64, 62))
+	_register_drive_hold(rev_btn, "reverse")
+	pedal_row.add_child(rev_btn)
+
+	var brk_btn := _make_button("BRK", Vector2(68, 62))
+	brk_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.42, 0.12, 0.12, 0.84), Color(0.86, 0.32, 0.28, 0.72), 8, 6))
+	_register_drive_hold(brk_btn, "brake")
+	pedal_row.add_child(brk_btn)
+
+	var gas_btn := _make_button("GAS", Vector2(78, 68))
+	gas_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.12, 0.38, 0.20, 0.86), Color(0.38, 0.84, 0.52, 0.80), 8, 6))
+	_register_drive_hold(gas_btn, "throttle")
+	pedal_row.add_child(gas_btn)
 
 func _process(delta: float) -> void:
 	if _toast_timer > 0.0:
@@ -451,10 +650,72 @@ func _toggle_perf_panel() -> void:
 	_fps_chip.visible = not _show_full_perf
 
 func set_camera_mode(is_fp: bool) -> void:
+	_is_fp_saved = is_fp
 	_cam_btn.text = "FP Cam" if is_fp else "TP Cam"
-	_crosshair.visible = is_fp
+	_crosshair.visible = is_fp and not _driving_mode
 	_zoom_in_btn.visible = not is_fp
 	_zoom_out_btn.visible = not is_fp
+
+func _recompute_drive_holds() -> void:
+	var active_ids: Dictionary = {}
+	for k in _held_drive_touches.keys():
+		var e: Dictionary = _held_drive_touches[k]
+		active_ids[str(e["id"])] = true
+	for mid in _held_drive_mouse.keys():
+		active_ids[str(mid)] = true
+	drive_left = 1.0 if active_ids.has("left") else 0.0
+	drive_right = 1.0 if active_ids.has("right") else 0.0
+	drive_throttle = 1.0 if active_ids.has("throttle") else 0.0
+	drive_brake = 1.0 if active_ids.has("brake") else 0.0
+	drive_reverse = 1.0 if active_ids.has("reverse") else 0.0
+	for e in _drive_hold_buttons:
+		var btn: Button = e["btn"]
+		btn.modulate = Color(1.0, 0.88, 0.56) if active_ids.has(str(e["id"])) else Color.WHITE
+
+func set_driving_mode(active: bool) -> void:
+	_driving_mode = active
+	_vitals_panel.visible = not active
+	_joy_base.visible = not active
+	_row_top.visible = not active
+	_row_bot.visible = not active
+	_drive_left_panel.visible = active
+	_drive_right_panel.visible = active
+	_speedo_panel.visible = active
+	_active_btn_touches.clear()
+	_held_drive_touches.clear()
+	_held_drive_mouse.clear()
+	_recompute_drive_holds()
+	if active:
+		_bag_open = false
+		_bag_panel.visible = false
+		_joy_touch_id = -1
+		_drag_touch_id = -1
+		move_vector = Vector2.ZERO
+		_joy_knob.position = Vector2(38, 38)
+		sprint_active = false
+		_sprint_btn.text = "Sprint"
+		_crosshair.visible = false
+		_prompt_label.text = ""
+	else:
+		_crosshair.visible = _is_fp_saved
+
+func set_vehicle_cam_label(is_cabin: bool) -> void:
+	_drive_cam_btn.text = "Cabin" if is_cabin else "Chase"
+
+func set_headlights_label(on: bool) -> void:
+	_lights_btn.text = "Lights:ON" if on else "Lights:OFF"
+
+func update_speedometer(kmh: float, gear: String, surface: String, rpm: float) -> void:
+	_speed_value_label.text = "%d" % int(round(kmh))
+	_gear_label.text = "G:" + gear
+	_surface_label.text = surface.to_upper()
+	_rpm_bar.value = clampf(rpm, 0.0, 1.0)
+	if rpm < 0.65:
+		_rpm_fill.bg_color = Color(0.32, 0.80, 0.48)
+	elif rpm < 0.85:
+		_rpm_fill.bg_color = Color(0.92, 0.68, 0.22)
+	else:
+		_rpm_fill.bg_color = Color(0.92, 0.34, 0.28)
 
 func set_cycle_enabled(enabled: bool) -> void:
 	_cycle_btn.text = "Sky:ON" if enabled else "Sky:OFF"
@@ -513,10 +774,31 @@ func _hit_test_button(screen_pos: Vector2) -> Dictionary:
 			return entry
 	return {}
 
+func _hit_test_drive_hold(screen_pos: Vector2) -> Dictionary:
+	for e in _drive_hold_buttons:
+		var btn: Button = e["btn"]
+		if btn == null or not btn.is_visible_in_tree() or btn.disabled:
+			continue
+		var local_pos: Vector2 = btn.get_global_transform_with_canvas().affine_inverse() * screen_pos
+		if Rect2(Vector2.ZERO, btn.size).grow(BTN_TOUCH_PAD_PX).has_point(local_pos):
+			return e
+	return {}
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:
+			if _driving_mode:
+				var dhit: Dictionary = _hit_test_drive_hold(touch.position)
+				if not dhit.is_empty():
+					var did: String = str(dhit["id"])
+					_last_drive_touch_ms[did] = Time.get_ticks_msec()
+					_held_drive_mouse.erase(did)
+					_held_drive_touches[touch.index] = dhit
+					_recompute_drive_holds()
+					user_interacted.emit()
+					get_viewport().set_input_as_handled()
+					return
 			var hit: Dictionary = _hit_test_button(touch.position)
 			if not hit.is_empty():
 				var btn: Button = hit["btn"]
@@ -526,6 +808,15 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 		else:
+			if _held_drive_touches.has(touch.index):
+				var rel_e: Dictionary = _held_drive_touches[touch.index]
+				var rel_id: String = str(rel_e["id"])
+				_last_drive_touch_ms[rel_id] = Time.get_ticks_msec()
+				_held_drive_mouse.erase(rel_id)
+				_held_drive_touches.erase(touch.index)
+				_recompute_drive_holds()
+				get_viewport().set_input_as_handled()
+				return
 			if _active_btn_touches.has(touch.index):
 				var entry: Dictionary = _active_btn_touches[touch.index]
 				var btn: Button = entry["btn"]
@@ -536,7 +827,7 @@ func _input(event: InputEvent) -> void:
 				return
 	elif event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
-		if _active_btn_touches.has(drag.index):
+		if _held_drive_touches.has(drag.index) or _active_btn_touches.has(drag.index):
 			get_viewport().set_input_as_handled()
 			return
 
@@ -546,7 +837,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var vp_size: Vector2 = get_viewport().get_visible_rect().size
 		if touch.pressed:
 			user_interacted.emit()
-			if touch.position.x < vp_size.x * 0.40 and touch.position.y > vp_size.y * 0.45 and _joy_touch_id == -1:
+			if not _driving_mode and touch.position.x < vp_size.x * 0.40 and touch.position.y > vp_size.y * 0.45 and _joy_touch_id == -1:
 				_joy_touch_id = touch.index
 				_joy_origin = touch.position
 			elif _drag_touch_id == -1:

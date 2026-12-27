@@ -1,7 +1,7 @@
 class_name WorldLayout
 extends RefCounted
 
-# Final world architecture target (documented metadata only — E1 builds active sector (0, 0) only)
+# Final world architecture target (documented metadata only — E2 expands active sector (0, 0) only)
 const TARGET_WORLD_SIZE: float = 2000.0
 const TARGET_SECTOR_SIZE: float = 256.0
 const TARGET_SECTOR_GRID: int = 8 # 8 x 8 sectors = 2,048 m grid, centered 2,000 m playable boundary
@@ -12,14 +12,24 @@ const GROUND_SIZE: float = 256.0
 const HALF_WORLD: float = 128.0
 const PLAYER_BOUND: float = 122.0
 
-const TREE_COUNT: int = 500
-const ROCK_COUNT: int = 100
-const BUSH_COUNT: int = 110
+# E2 Wilderness Expansion counts (all instanced via MultiMeshInstance3D)
+const TREE_COUNT: int = 760
+const ROCK_COUNT: int = 145
+const BUSH_COUNT: int = 185
+const FALLEN_LOG_COUNT: int = 34
+const STUMP_COUNT: int = 44
+const FERN_COUNT: int = 260
+const GRASS_TUFT_COUNT: int = 460
+const BRANCH_COUNT: int = 180
+const STONE_PATCH_COUNT: int = 140
+const DEBRIS_COUNT: int = 240
 const TARGET_COUNT: int = 50
-const GRASS_TUFT_COUNT: int = 320
 
 const CHUNK_GRID: int = 4
-const CHUNK_SIZE: float = GROUND_SIZE / float(CHUNK_GRID)
+const CHUNK_SIZE: float = GROUND_SIZE / float(CHUNK_GRID) # 64 m chunks for trees, rocks, bushes, logs, stumps
+
+const DETAIL_CHUNK_GRID: int = 8
+const DETAIL_CHUNK_SIZE: float = GROUND_SIZE / float(DETAIL_CHUNK_GRID) # 32 m micro-chunks for near ground detail
 
 const COLLISION_GRID: int = 8
 const COLLISION_CELL_SIZE: float = GROUND_SIZE / float(COLLISION_GRID)
@@ -40,21 +50,80 @@ const CAMPFIRE_WARMTH_RANGE: float = 5.5
 
 const SPAWN_POS: Vector2 = Vector2(-2.2, 10.6)
 
+# E3 Abandoned Town ("Millbrook Crossing") connected seamlessly to the eastern road
+const TOWN_CENTER: Vector2 = Vector2(71.0, 17.0)
+const TOWN_MIN_X: float = 36.0
+const TOWN_MAX_X: float = 111.0
+const TOWN_MIN_Z: float = -12.0
+const TOWN_MAX_Z: float = 39.0
+const CROSS_STREET_X: float = 71.0
+const CROSS_STREET_HALF_W: float = 3.6
+const CROSS_STREET_MIN_Z: float = -12.0
+const CROSS_STREET_MAX_Z: float = 41.0
+const PAVED_ROAD_START_X: float = 34.0
+const PAVED_ROAD_END_X: float = 114.0
+const TOWN_TARGET_ELEV: float = 1.25
+const CAR_SPAWN_X: float = 61.5
+const CAR_SPAWN_Z: float = 18.0
+const CAR_SPAWN_YAW: float = PI * 0.5 # Facing west (-X) along main street toward E1 shelter
+
 const PICKUP_NAMES: Array[String] = ["Wood Scrap", "Salvage Metal", "Ration Pack", "Water Canteen", "Medkit"]
+
+# 6 tree variants for E2 natural forest silhouette variety
+const TREE_SPECIES_NAMES: Array[String] = [
+	"spruce",
+	"scots_pine",
+	"broadleaf",
+	"sapling_conifer",
+	"sapling_broadleaf",
+	"dead_snag"
+]
+
+# Deterministic grove centers (dense forest clusters) & small sunlit woodland glades
+const GROVE_CENTERS: Array[Vector3] = [
+	Vector3(-56.0, -48.0, 44.0), # Dense NW conifer/mixed stand
+	Vector3( 12.0, -64.0, 46.0), # North ridge old-growth timber
+	Vector3( 66.0, -34.0, 40.0), # NE mixed ridge woods
+	Vector3(-72.0,  34.0, 42.0), # SW woodland beyond road
+	Vector3( 58.0,  58.0, 46.0), # SE deep pine & hollow woods
+	Vector3(-12.0,  76.0, 38.0)  # South hollow margin stand
+]
+
+const GLADE_CLEARINGS: Array[Vector3] = [
+	Vector3(-32.0, -24.0, 15.0), # NW sunlit trail glade
+	Vector3( 36.0, -14.0, 13.5), # East woodland meadow opening
+	Vector3( 16.0,  46.0, 16.0)  # South swale open grassy clearing
+]
 
 var trees: Array[Dictionary] = []
 var rocks: Array[Dictionary] = []
 var bushes: Array[Dictionary] = []
+var fallen_logs: Array[Dictionary] = []
+var stumps: Array[Dictionary] = []
+var ferns: Array[Dictionary] = []
+var grass_tufts: Array[Dictionary] = []
+var branches: Array[Dictionary] = []
+var stone_patches: Array[Dictionary] = []
+var debris_items: Array[Dictionary] = []
 var targets: Array[Dictionary] = []
 var wall_boxes: Array[Dictionary] = []
 var hero_props: Array[Dictionary] = []
-var grass_tufts: Array[Dictionary] = []
+var trees_by_variant: Array[int] = [0, 0, 0, 0, 0, 0]
 
 var tree_chunks: Array = []
 var rock_chunks: Array = []
 var bush_chunks: Array = []
+var log_chunks: Array = []
+var stump_chunks: Array = []
+
+var fern_chunks: Array = []
 var grass_chunks: Array = []
+var branch_chunks: Array = []
+var stone_chunks: Array = []
+var debris_chunks: Array = []
+
 var _collision_cells: Array = []
+var _tree_meta_cells: Array = []
 
 func _init() -> void:
 	var total_chunks: int = CHUNK_GRID * CHUNK_GRID
@@ -62,9 +131,20 @@ func _init() -> void:
 		tree_chunks.append([])
 		rock_chunks.append([])
 		bush_chunks.append([])
+		log_chunks.append([])
+		stump_chunks.append([])
+
+	var total_detail: int = DETAIL_CHUNK_GRID * DETAIL_CHUNK_GRID
+	for _i in range(total_detail):
+		fern_chunks.append([])
 		grass_chunks.append([])
+		branch_chunks.append([])
+		stone_chunks.append([])
+		debris_chunks.append([])
+
 	for _i in range(COLLISION_GRID * COLLISION_GRID):
 		_collision_cells.append([])
+		_tree_meta_cells.append([])
 
 	_build_wall_colliders()
 	_generate_world()
@@ -74,7 +154,7 @@ static func road_center_z(x: float) -> float:
 	return ROAD_CENTER_Z + curve
 
 static func sample_height(x: float, z: float) -> float:
-	# Flat cleared pad around the roadside shelter, campfire & spawn clearing
+	# Flat cleared pad around the roadside shelter, campfire & spawn clearing (preserved from E1)
 	var dx_b: float = maxf(0.0, absf(x + 0.5) - 11.5)
 	var dz_b: float = maxf(0.0, absf(z - 4.5) - 11.5)
 	var dist_pad: float = sqrt(dx_b * dx_b + dz_b * dz_b)
@@ -107,7 +187,17 @@ static func sample_height(x: float, z: float) -> float:
 	var base_elev: float = maxf(0.0, (h + 1.85) * pad_blend)
 	var road_bank: float = clampf(1.0 - maxf(0.0, absf(z - rc_z) - ROAD_HALF_WIDTH) / 7.5, 0.0, 1.0)
 	var road_elev: float = maxf(0.0, (sin(x * 0.019) * 0.85 + 0.35) * clampf((absf(x) - 18.0) / 38.0, 0.0, 1.0))
-	return lerpf(base_elev, road_elev, road_bank * 0.82)
+	var elev: float = lerpf(base_elev, road_elev, road_bank * 0.82)
+
+	# E3: Gently grade the abandoned town plateau so streets, curbs, and foundations never float
+	var tdx: float = maxf(0.0, maxf(TOWN_MIN_X - x, x - TOWN_MAX_X))
+	var tdz: float = maxf(0.0, maxf(TOWN_MIN_Z - z, z - TOWN_MAX_Z))
+	var t_dist: float = sqrt(tdx * tdx + tdz * tdz)
+	if t_dist < 18.0:
+		var tw: float = 1.0 - clampf(t_dist / 18.0, 0.0, 1.0)
+		tw = tw * tw * (3.0 - 2.0 * tw)
+		elev = lerpf(elev, TOWN_TARGET_ELEV, tw)
+	return elev
 
 static func road_factor(x: float, z: float) -> float:
 	var dist: float = absf(z - road_center_z(x))
@@ -125,31 +215,123 @@ static func _dist_to_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
 
 static func dirt_path_factor(x: float, z: float) -> float:
 	var p := Vector2(x, z)
-	# Entry trail connecting curving road -> spawn -> campfire -> shelter doorway
+	# E1 entry trail connecting curving road -> spawn -> campfire -> shelter doorway
 	var d_entry: float = _dist_to_segment(p, Vector2(0.0, 12.6), Vector2(0.0, 3.6))
 	var d_fire: float = _dist_to_segment(p, Vector2(0.0, 7.6), CAMPFIRE_POS)
 	var d_spawn: float = _dist_to_segment(p, Vector2(-3.6, 11.4), Vector2(0.5, 7.4))
-	# Branching woodland path meandering north-west past fallen log & mossy stump
-	var d_west1: float = _dist_to_segment(p, Vector2(-3.2, 8.2), Vector2(-11.0, 3.2))
-	var d_west2: float = _dist_to_segment(p, Vector2(-11.0, 3.2), Vector2(-20.0, -8.5))
-	var d_west3: float = _dist_to_segment(p, Vector2(-20.0, -8.5), Vector2(-34.0, -24.0))
-	var d_path: float = minf(minf(d_entry, d_fire), minf(d_spawn, minf(d_west1, minf(d_west2, d_west3))))
-	var path_w: float = 1.0 - clampf((d_path - 1.15) / 2.25, 0.0, 1.0)
+
+	# E1 branching NW trail past fallen log & mossy stump -> E2 sunlit NW glade
+	var d_nw1: float = _dist_to_segment(p, Vector2(-3.2, 8.2), Vector2(-11.0, 3.2))
+	var d_nw2: float = _dist_to_segment(p, Vector2(-11.0, 3.2), Vector2(-20.0, -8.5))
+	var d_nw3: float = _dist_to_segment(p, Vector2(-20.0, -8.5), Vector2(-32.0, -24.0))
+
+	# E2 North Ridge loop trail connecting NW glade up through dense north stand to East glade
+	var d_nr1: float = _dist_to_segment(p, Vector2(-32.0, -24.0), Vector2(-14.0, -44.0))
+	var d_nr2: float = _dist_to_segment(p, Vector2(-14.0, -44.0), Vector2(14.0, -46.0))
+	var d_nr3: float = _dist_to_segment(p, Vector2(14.0, -46.0), Vector2(36.0, -14.0))
+
+	# E2 East Woodland path connecting shelter clearing -> mossy boulders -> East glade
+	var d_e1: float = _dist_to_segment(p, Vector2(6.5, 6.2), Vector2(18.0, 1.5))
+	var d_e2: float = _dist_to_segment(p, Vector2(18.0, 1.5), Vector2(36.0, -14.0))
+
+	# E2 South Hollow track crossing dirt road into southern valley pine glade
+	var d_s1: float = _dist_to_segment(p, Vector2(4.0, 15.6), Vector2(10.5, 29.0))
+	var d_s2: float = _dist_to_segment(p, Vector2(10.5, 29.0), Vector2(16.0, 46.0))
+
+	var d_main_path: float = minf(minf(d_entry, d_fire), d_spawn)
+	var d_forest_trail: float = minf(
+		minf(minf(d_nw1, d_nw2), minf(d_nw3, d_nr1)),
+		minf(minf(d_nr2, d_nr3), minf(minf(d_e1, d_e2), minf(d_s1, d_s2)))
+	)
+	var main_w: float = 1.0 - clampf((d_main_path - 1.15) / 2.25, 0.0, 1.0)
+	var trail_w: float = (1.0 - clampf((d_forest_trail - 0.85) / 1.85, 0.0, 1.0)) * 0.84
 
 	# Worn earth pad directly around shelter & fire pit clearing
 	var shelter_d: float = p.distance_to(Vector2(0.2, 5.2))
 	var pad_w: float = (1.0 - clampf((shelter_d - 4.2) / 7.8, 0.0, 1.0)) * 0.85
 	var fire_pad: float = (1.0 - clampf((p.distance_to(CAMPFIRE_POS) - 1.4) / 2.6, 0.0, 1.0)) * 0.92
-	return clampf(maxf(maxf(path_w, pad_w), fire_pad), 0.0, 1.0)
+	return clampf(maxf(maxf(main_w, trail_w), maxf(pad_w, fire_pad)), 0.0, 1.0)
+
+static func woodland_density(x: float, z: float) -> float:
+	## Smooth analytical forest clustering value in [0..1] shared by placement, terrain splat & telemetry.
+	var p := Vector2(x, z)
+	var grove_w: float = 0.0
+	for g in GROVE_CENTERS:
+		var d: float = p.distance_to(Vector2(g.x, g.y)) / g.z
+		if d < 1.35:
+			var t: float = clampf(1.0 - d / 1.35, 0.0, 1.0)
+			grove_w = maxf(grove_w, t * t * (3.0 - 2.0 * t))
+
+	# Organic wave breakup so groves never form geometric circles
+	var breakup: float = 0.5 + 0.5 * (sin(x * 0.048 + 0.8) * cos(z * 0.042 - 0.5))
+	var edge_forest: float = clampf((maxf(absf(x), absf(z)) - 68.0) / 48.0, 0.0, 1.0) * 0.55
+	var density: float = clampf(0.18 + grove_w * 0.72 + (breakup - 0.5) * 0.24 + edge_forest, 0.0, 1.0)
+
+	# Carve natural small sunlit glades between clusters
+	for cl in GLADE_CLEARINGS:
+		var gd: float = p.distance_to(Vector2(cl.x, cl.y))
+		var cut: float = 1.0 - clampf((gd - cl.z * 0.45) / (cl.z * 0.65), 0.0, 1.0)
+		density *= (1.0 - cut * 0.86)
+
+	# Keep main shelter clearing & road corridor open
+	var sh_d: float = p.distance_to(Vector2(0.0, 4.0))
+	var sh_cut: float = 1.0 - clampf((sh_d - 11.5) / 10.5, 0.0, 1.0)
+	density *= (1.0 - sh_cut * 0.96)
+	density *= (1.0 - clampf(road_factor(x, z) * 1.4, 0.0, 1.0))
+	return clampf(density, 0.0, 1.0)
+
+static func is_in_town(x: float, z: float, margin: float = 0.0) -> bool:
+	return x >= TOWN_MIN_X - margin and x <= TOWN_MAX_X + margin and z >= TOWN_MIN_Z - margin and z <= TOWN_MAX_Z + margin
+
+static func is_on_paved_road(x: float, z: float) -> bool:
+	if x >= PAVED_ROAD_START_X and x <= PAVED_ROAD_END_X:
+		if absf(z - road_center_z(x)) <= ROAD_HALF_WIDTH + 0.9:
+			return true
+	if z >= CROSS_STREET_MIN_Z and z <= CROSS_STREET_MAX_Z:
+		if absf(x - CROSS_STREET_X) <= CROSS_STREET_HALF_W + 0.6:
+			return true
+	return false
+
+static func sample_surface_type(x: float, z: float) -> String:
+	if is_on_paved_road(x, z):
+		return "asphalt"
+	if road_factor(x, z) > 0.25 or dirt_path_factor(x, z) > 0.32:
+		return "gravel"
+	return "grass"
+
+static func find_nearest_road_point(pos: Vector2) -> Dictionary:
+	## Returns nearest clear main-road or cross-street centerline point & heading for manual car recovery.
+	var cx: float = clampf(pos.x, -110.0, 110.0)
+	var main_pt := Vector2(cx, road_center_z(cx))
+	var d_main: float = pos.distance_to(main_pt)
+	var cz: float = clampf(pos.y, CROSS_STREET_MIN_Z + 3.0, CROSS_STREET_MAX_Z - 3.0)
+	var cross_pt := Vector2(CROSS_STREET_X, cz)
+	var d_cross: float = pos.distance_to(cross_pt)
+	if d_cross < d_main:
+		return {"pos": cross_pt, "yaw": 0.0, "dist": d_cross}
+	return {"pos": main_pt, "yaw": PI * 0.5, "dist": d_main}
+
+static func classify_forest_zone(x: float, z: float) -> String:
+	if is_in_town(x, z, 2.0):
+		return "town"
+	if road_factor(x, z) > 0.35:
+		return "roadside"
+	if Vector2(x, z - 4.5).length() < 15.5:
+		return "open_clearing"
+	var d: float = woodland_density(x, z)
+	if d >= 0.64:
+		return "dense_forest"
+	if d >= 0.34:
+		return "woodland"
+	return "open_clearing"
 
 static func forest_floor_factor(x: float, z: float) -> float:
-	# Fallen leaf litter & woodland loam away from the open road clearing
-	var clearing_d: float = Vector2(x, z - 5.0).length()
-	var outside_clearing: float = clampf((clearing_d - 13.5) / 14.0, 0.0, 1.0)
+	# Fallen leaf litter & woodland loam tied directly to actual grove density
+	var d: float = woodland_density(x, z)
 	var patch_noise: float = 0.5 + 0.5 * (sin(x * 0.055 + 1.1) * cos(z * 0.049 - 0.7))
 	var road_clear: float = 1.0 - clampf(road_factor(x, z) * 1.4, 0.0, 1.0)
-	var north_bonus: float = clampf((-z + 6.0) / 30.0, 0.0, 1.0) * 0.35
-	return clampf(outside_clearing * (0.28 + patch_noise * 0.52 + north_bonus) * road_clear, 0.0, 0.92)
+	var trail_clear: float = 1.0 - clampf(dirt_path_factor(x, z) * 0.72, 0.0, 1.0)
+	return clampf((d * 0.88 + patch_noise * 0.22 * d) * road_clear * trail_clear, 0.0, 0.94)
 
 static func rock_slope_factor(x: float, z: float) -> float:
 	var h0: float = sample_height(x, z)
@@ -158,23 +340,65 @@ static func rock_slope_factor(x: float, z: float) -> float:
 	var slope: float = sqrt(hx * hx + hz * hz) / 1.5
 	var slope_w: float = clampf((slope - 0.22) / 0.30, 0.0, 1.0)
 	var ridge_w: float = clampf((h0 - 5.2) / 4.0, 0.0, 1.0) * 0.72
-	return clampf(maxf(slope_w, ridge_w), 0.0, 0.95)
+	# Subtle rocky outcrops along woodland flanks
+	var outcrop: float = maxf(0.0, sin(x * 0.095 + 0.7) * cos(z * 0.088 - 1.3) - 0.72) * 1.6
+	return clampf(maxf(maxf(slope_w, ridge_w), outcrop), 0.0, 0.95)
 
 static func chunk_index_for(x: float, z: float) -> int:
 	var cx: int = clampi(int((x + HALF_WORLD) / CHUNK_SIZE), 0, CHUNK_GRID - 1)
 	var cz: int = clampi(int((z + HALF_WORLD) / CHUNK_SIZE), 0, CHUNK_GRID - 1)
 	return cz * CHUNK_GRID + cx
 
+static func detail_chunk_index_for(x: float, z: float) -> int:
+	var cx: int = clampi(int((x + HALF_WORLD) / DETAIL_CHUNK_SIZE), 0, DETAIL_CHUNK_GRID - 1)
+	var cz: int = clampi(int((z + HALF_WORLD) / DETAIL_CHUNK_SIZE), 0, DETAIL_CHUNK_GRID - 1)
+	return cz * DETAIL_CHUNK_GRID + cx
+
 static func _cell_coords(x: float, z: float) -> Vector2i:
 	var cx: int = clampi(int((x + HALF_WORLD) / COLLISION_CELL_SIZE), 0, COLLISION_GRID - 1)
 	var cz: int = clampi(int((z + HALF_WORLD) / COLLISION_CELL_SIZE), 0, COLLISION_GRID - 1)
 	return Vector2i(cx, cz)
+
+func add_wall_box(cx: float, cz: float, hx: float, hz: float) -> void:
+	wall_boxes.append({"cx": cx, "cz": cz, "hx": hx, "hz": hz})
+
+func add_prop_collider(x: float, z: float, radius: float) -> void:
+	_register_collider(x, z, radius)
 
 func _register_collider(x: float, z: float, radius: float) -> void:
 	var c: Vector2i = _cell_coords(x, z)
 	var idx: int = c.y * COLLISION_GRID + c.x
 	var bucket: Array = _collision_cells[idx]
 	bucket.append({"x": x, "z": z, "r": radius})
+
+func _register_tree_meta(tree: Dictionary) -> void:
+	var c: Vector2i = _cell_coords(float(tree["x"]), float(tree["z"]))
+	var idx: int = c.y * COLLISION_GRID + c.x
+	var bucket: Array = _tree_meta_cells[idx]
+	bucket.append(tree)
+
+func find_nearest_tree_meta(pos: Vector2, max_dist: float = 3.2) -> Dictionary:
+	## Read-only query preparing future harvesting/chopping systems (no chopping action in E2).
+	var cell: Vector2i = _cell_coords(pos.x, pos.y)
+	var best_d2: float = max_dist * max_dist
+	var best: Dictionary = {}
+	for dz in range(-1, 2):
+		var nz: int = cell.y + dz
+		if nz < 0 or nz >= COLLISION_GRID:
+			continue
+		for dx in range(-1, 2):
+			var nx: int = cell.x + dx
+			if nx < 0 or nx >= COLLISION_GRID:
+				continue
+			var bucket: Array = _tree_meta_cells[nz * COLLISION_GRID + nx]
+			for t in bucket:
+				var ox: float = pos.x - float(t["x"])
+				var oz: float = pos.y - float(t["z"])
+				var d2: float = ox * ox + oz * oz
+				if d2 < best_d2:
+					best_d2 = d2
+					best = t
+	return best
 
 func _build_wall_colliders() -> void:
 	var t: float = WALL_THICKNESS
@@ -202,32 +426,27 @@ func _add_hero_prop(asset: String, x: float, z: float, y_offset: float, rot_y: f
 func _generate_world() -> void:
 	var rng := SeededRng.new(WORLD_SEED)
 
-	# 1. Hero clearing props (real CC0 Poly Haven photogrammetry GLBs)
-	# Fallen log framing the left side of the clearing & woodland trail
+	# 1. Hero clearing props (real CC0 Poly Haven photogrammetry GLBs — preserved from E1)
 	_add_hero_prop("dead_tree_trunk", -9.2, 4.8, 0.01, 0.62, Vector3(1.12, 1.12, 1.12), [
 		{"x": -10.1, "z": 5.4, "r": 0.42},
 		{"x": -9.2, "z": 4.8, "r": 0.42},
 		{"x": -8.3, "z": 4.2, "r": 0.42}
 	])
-	# Mossy rooted tree stump near the trail mouth
 	_add_hero_prop("tree_stump_01", -7.4, -2.0, 0.06, 1.25, Vector3(1.05, 1.05, 1.05), [
 		{"x": -7.4, "z": -2.0, "r": 0.72}
 	])
-	# Rusted survival drums beside east shelter wall
 	_add_hero_prop("barrel_02", 6.2, 1.9, 0.0, 0.4, Vector3(1.0, 1.0, 1.0), [
 		{"x": 6.2, "z": 1.9, "r": 0.34}
 	])
 	_add_hero_prop("barrel_02", 6.9, 2.35, 0.0, 2.1, Vector3(0.96, 1.02, 0.96), [
 		{"x": 6.9, "z": 2.35, "r": 0.33}
 	])
-	# Weathered salvage crates beside west shelter wall
 	_add_hero_prop("wooden_crate_02", -6.2, 0.8, 0.0, 0.28, Vector3(1.0, 1.0, 1.0), [
 		{"x": -6.2, "z": 0.8, "r": 0.56}
 	])
 	_add_hero_prop("wooden_crate_02", -6.5, 2.05, 0.0, -0.52, Vector3(0.92, 0.92, 0.92), [
 		{"x": -6.5, "z": 2.05, "r": 0.52}
 	])
-	# Hero boulders framing the clearing / road entrance
 	_add_hero_prop("boulder_01", 9.8, 7.2, -0.04, 0.92, Vector3(1.38, 1.15, 1.25), [
 		{"x": 9.8, "z": 7.2, "r": 1.05}
 	])
@@ -238,43 +457,123 @@ func _generate_world() -> void:
 		{"x": -14.2, "z": -6.2, "r": 1.15}
 	])
 
-	# 2. 500 mixed-species trees (0=spruce/fir, 1=Scots pine, 2=muted broadleaf)
+	# 2. 760 clustered wilderness trees across 6 variants (natural groves + glades + harvest metadata)
+	var tree_positions: Array[Vector2] = []
 	for i in range(TREE_COUNT):
 		var x: float = 0.0
 		var z: float = 0.0
 		var tries: int = 0
-		while tries < 40:
-			x = rng.range_float(-120.0, 120.0)
-			z = rng.range_float(-120.0, 120.0)
-			var clear_building: bool = Vector2(x, z - 4.0).length() > 16.5
-			var clear_road: bool = road_factor(x, z) < 0.05
-			var clear_trail: bool = dirt_path_factor(x, z) < 0.35
-			if clear_building and clear_road and clear_trail:
+		var placed: bool = false
+		while tries < 56:
+			var cx: float = rng.range_float(-120.0, 120.0)
+			var cz: float = rng.range_float(-120.0, 120.0)
+			var dens: float = woodland_density(cx, cz)
+			# Natural rejection sampling: dense stands inside groves, sparse open woodland outside
+			if rng.range_float(0.0, 1.0) > pow(maxf(dens, 0.04), 0.72):
+				tries += 1
+				continue
+			var clear_building: bool = Vector2(cx, cz - 4.0).length() > 16.5
+			var clear_town: bool = not is_in_town(cx, cz, 2.5)
+			var clear_road: bool = road_factor(cx, cz) < 0.04
+			var clear_trail: bool = dirt_path_factor(cx, cz) < 0.30
+			if not (clear_building and clear_town and clear_road and clear_trail):
+				tries += 1
+				continue
+			# Soft minimum trunk spacing prevents fused/overlapping trees while allowing snug clusters
+			var spaced: bool = true
+			var min_gap_sq: float = 2.6 * 2.6 if dens > 0.6 else 3.6 * 3.6
+			if tries < 40:
+				var check_start: int = maxi(0, tree_positions.size() - 60)
+				for k in range(check_start, tree_positions.size()):
+					if tree_positions[k].distance_squared_to(Vector2(cx, cz)) < min_gap_sq:
+						spaced = false
+						break
+			if spaced:
+				x = cx
+				z = cz
+				placed = true
 				break
 			tries += 1
-		var scale_u: float = rng.range_float(0.76, 1.38)
-		var rot_y: float = rng.range_float(0.0, TAU)
-		var age_tint: float = rng.range_float(0.0, 1.0)
+		if not placed:
+			x = clampf(rng.range_float(-118.0, 28.0), -118.0, 28.0)
+			z = clampf(rng.range_float(30.0, 118.0) if (i % 2 == 0) else rng.range_float(-118.0, -24.0), -118.0, 118.0)
+
+		var local_d: float = woodland_density(x, z)
 		var sp_roll: float = rng.range_float(0.0, 1.0)
-		var species: int = 0 if sp_roll < 0.45 else (1 if sp_roll < 0.80 else 2)
+		var species: int = 0
+		# Bias conifers slightly higher on north ridge & dense groves, broadleaf/saplings near edges
+		if z < -18.0 and local_d > 0.50:
+			if sp_roll < 0.38:
+				species = 0 # mature spruce
+			elif sp_roll < 0.64:
+				species = 1 # Scots pine
+			elif sp_roll < 0.72:
+				species = 2 # mature broadleaf
+			elif sp_roll < 0.86:
+				species = 3 # young conifer sapling
+			elif sp_roll < 0.91:
+				species = 4 # young broadleaf sapling
+			else:
+				species = 5 # dead standing snag
+		else:
+			if sp_roll < 0.24:
+				species = 0
+			elif sp_roll < 0.44:
+				species = 1
+			elif sp_roll < 0.64:
+				species = 2
+			elif sp_roll < 0.78:
+				species = 3
+			elif sp_roll < 0.90:
+				species = 4
+			else:
+				species = 5
+
+		var scale_u: float = rng.range_float(0.78, 1.42)
+		if species == 3 or species == 4:
+			scale_u = rng.range_float(0.72, 1.18) # Young trees stay distinctly smaller
+		elif species == 5:
+			scale_u = rng.range_float(0.80, 1.32)
+
+		var rot_y: float = rng.range_float(0.0, TAU)
+		var tilt_x: float = rng.range_float(-0.045, 0.045)
+		var tilt_z: float = rng.range_float(-0.045, 0.045)
+		var age_tint: float = rng.range_float(0.0, 1.0)
 		var y: float = sample_height(x, z)
-		var r: float = 0.30 * scale_u
+		var maturity: String = "dead" if species == 5 else ("young" if (species == 3 or species == 4) else "mature")
+		var trunk_r: float = (0.14 if maturity == "young" else (0.24 if maturity == "dead" else 0.30)) * scale_u
+		var wood_yield: int = (1 + (i % 2)) if maturity == "young" else ((2 + (i % 2)) if maturity == "dead" else (4 + (i % 3)))
+		var chop_hp: int = 45 if maturity == "young" else (65 if maturity == "dead" else 100)
+
 		var tree := {
+			"id": "sec0_0_t_%04d" % i,
 			"x": x,
 			"y": y,
 			"z": z,
 			"scale": scale_u,
 			"rot_y": rot_y,
+			"tilt_x": tilt_x,
+			"tilt_z": tilt_z,
 			"age_tint": age_tint,
 			"species": species,
-			"radius": r
+			"species_name": TREE_SPECIES_NAMES[species],
+			"maturity": maturity,
+			"harvestable": true,
+			"wood_yield": wood_yield,
+			"chop_hp": chop_hp,
+			"stump_variant": "tree_stump_01",
+			"state": "intact",
+			"radius": trunk_r
 		}
 		trees.append(tree)
+		trees_by_variant[species] = int(trees_by_variant[species]) + 1
+		tree_positions.append(Vector2(x, z))
 		var t_bucket: Array = tree_chunks[chunk_index_for(x, z)]
 		t_bucket.append(tree)
-		_register_collider(x, z, r)
+		_register_collider(x, z, trunk_r)
+		_register_tree_meta(tree)
 
-	# 3. 100 instanced CC0 boulder_01 rocks outside clearing & road
+	# 3. 145 instanced CC0 boulder_01 rocks (clustered outcrops on slopes & woodland flanks)
 	for i in range(ROCK_COUNT):
 		var x: float = 0.0
 		var z: float = 0.0
@@ -283,34 +582,98 @@ func _generate_world() -> void:
 			x = rng.range_float(-120.0, 120.0)
 			z = rng.range_float(-120.0, 120.0)
 			var clear_building: bool = Vector2(x, z - 3.5).length() > 14.5
-			var clear_road: bool = road_factor(x, z) < 0.05
-			if clear_building and clear_road:
+			var clear_town: bool = not is_in_town(x, z, 2.0)
+			var clear_road: bool = road_factor(x, z) < 0.04
+			var clear_trail: bool = dirt_path_factor(x, z) < 0.42
+			if clear_building and clear_town and clear_road and clear_trail:
 				break
 			tries += 1
-		var sx: float = rng.range_float(0.62, 1.85)
-		var sy: float = rng.range_float(0.55, 1.25)
-		var sz: float = rng.range_float(0.62, 1.85)
+		var sx: float = rng.range_float(0.58, 1.92)
+		var sy: float = rng.range_float(0.52, 1.32)
+		var sz: float = rng.range_float(0.58, 1.92)
 		var rot_y: float = rng.range_float(0.0, TAU)
-		var shade: float = rng.range_float(0.84, 1.08)
+		var shade: float = rng.range_float(0.80, 1.08)
 		var y: float = sample_height(x, z)
 		var r: float = maxf(sx, sz) * 0.72
 		var rock := {
-			"x": x,
-			"y": y,
-			"z": z,
-			"sx": sx,
-			"sy": sy,
-			"sz": sz,
-			"rot_y": rot_y,
-			"shade": shade,
-			"radius": r
+			"x": x, "y": y, "z": z,
+			"sx": sx, "sy": sy, "sz": sz,
+			"rot_y": rot_y, "shade": shade, "radius": r
 		}
 		rocks.append(rock)
 		var r_bucket: Array = rock_chunks[chunk_index_for(x, z)]
 		r_bucket.append(rock)
 		_register_collider(x, z, r)
 
-	# 4. 110 woodland bushes / shrubs (clearing fringe, road verges, forest understory)
+	# 4. 34 fallen logs (real CC0 dead_tree_trunk.glb pitched to local slope w/ 3-point collision)
+	for i in range(FALLEN_LOG_COUNT):
+		var x: float = 0.0
+		var z: float = 0.0
+		var tries: int = 0
+		while tries < 45:
+			var cx: float = rng.range_float(-112.0, 112.0)
+			var cz: float = rng.range_float(-112.0, 112.0)
+			var in_grove: bool = woodland_density(cx, cz) > 0.34 or tries > 28
+			var clear_main: bool = Vector2(cx, cz - 4.0).length() > 17.0
+			var clear_town: bool = not is_in_town(cx, cz, 2.0)
+			var clear_road: bool = road_factor(cx, cz) < 0.02
+			var clear_trail: bool = dirt_path_factor(cx, cz) < 0.28
+			if in_grove and clear_main and clear_town and clear_road and clear_trail:
+				x = cx; z = cz
+				break
+			tries += 1
+		var s: float = rng.range_float(0.85, 1.38)
+		var rot_y: float = rng.range_float(0.0, TAU)
+		var dir := Vector2(cos(rot_y), -sin(rot_y))
+		var h1: float = sample_height(x + dir.x * 1.4, z + dir.y * 1.4)
+		var h2: float = sample_height(x - dir.x * 1.4, z - dir.y * 1.4)
+		var pitch_z: float = clampf(atan2(h1 - h2, 2.8), -0.35, 0.35)
+		var log_item := {
+			"x": x,
+			"y": (h1 + h2) * 0.5 - 0.03,
+			"z": z,
+			"scale": s,
+			"rot_y": rot_y,
+			"pitch": pitch_z,
+			"shade": rng.range_float(0.76, 1.02)
+		}
+		fallen_logs.append(log_item)
+		var l_bucket: Array = log_chunks[chunk_index_for(x, z)]
+		l_bucket.append(log_item)
+		# Lightweight 3-circle trunk collision proxy
+		for off in [-0.95, 0.0, 0.95]:
+			_register_collider(x + dir.x * off * s, z + dir.y * off * s, 0.34 * s)
+
+	# 5. 44 forest stumps (real CC0 tree_stump_01.glb near logs, snags & woodland clearings)
+	for i in range(STUMP_COUNT):
+		var x: float = 0.0
+		var z: float = 0.0
+		if i < fallen_logs.size() and i % 2 == 0:
+			var lg: Dictionary = fallen_logs[i]
+			var a: float = rng.range_float(0.0, TAU)
+			x = clampf(float(lg["x"]) + cos(a) * rng.range_float(2.2, 4.4), -116.0, 116.0)
+			z = clampf(float(lg["z"]) + sin(a) * rng.range_float(2.2, 4.4), -116.0, 116.0)
+		else:
+			var tries: int = 0
+			while tries < 36:
+				x = rng.range_float(-114.0, 114.0)
+				z = rng.range_float(-114.0, 114.0)
+				if Vector2(x, z - 4.0).length() > 14.0 and not is_in_town(x, z, 2.0) and road_factor(x, z) < 0.04 and dirt_path_factor(x, z) < 0.36:
+					break
+				tries += 1
+		var s: float = rng.range_float(0.78, 1.28)
+		var r: float = 0.56 * s
+		var stump := {
+			"x": x, "y": sample_height(x, z) + 0.04, "z": z,
+			"scale": s, "rot_y": rng.range_float(0.0, TAU),
+			"shade": rng.range_float(0.78, 1.04), "radius": r
+		}
+		stumps.append(stump)
+		var st_bucket: Array = stump_chunks[chunk_index_for(x, z)]
+		st_bucket.append(stump)
+		_register_collider(x, z, r)
+
+	# 6. 185 woodland bushes (variant 0 = lush broadleaf shrub, variant 1 = dry bramble/dead bush)
 	for i in range(BUSH_COUNT):
 		var x: float = 0.0
 		var z: float = 0.0
@@ -319,62 +682,162 @@ func _generate_world() -> void:
 			x = rng.range_float(-116.0, 116.0)
 			z = rng.range_float(-116.0, 116.0)
 			var in_shelter: bool = absf(x) < BUILDING_HALF_W + 2.2 and absf(z) < BUILDING_HALF_D + 2.2
-			var on_road: bool = road_factor(x, z) > 0.06
-			var on_trail: bool = dirt_path_factor(x, z) > 0.42
+			var in_town_core: bool = is_in_town(x, z, -2.0) and not is_on_paved_road(x, z)
+			var on_road: bool = road_factor(x, z) > 0.06 or is_on_paved_road(x, z)
+			var on_trail: bool = dirt_path_factor(x, z) > 0.38
 			var near_fire: bool = Vector2(x, z).distance_to(CAMPFIRE_POS) < 2.2
 			var near_spawn: bool = Vector2(x, z).distance_to(SPAWN_POS) < 2.4
-			if not in_shelter and not on_road and not on_trail and not near_fire and not near_spawn:
+			if not in_shelter and not in_town_core and not on_road and not on_trail and not near_fire and not near_spawn:
 				break
 			tries += 1
-		var s: float = rng.range_float(0.72, 1.38)
+		var s: float = rng.range_float(0.72, 1.42)
 		var r: float = 0.44 * s
+		var variant: int = 1 if rng.range_float(0.0, 1.0) < 0.24 else 0
 		var bush := {
-			"x": x,
-			"y": sample_height(x, z) - 0.04,
-			"z": z,
-			"scale": s,
-			"rot_y": rng.range_float(0.0, TAU),
-			"tint": rng.range_float(0.0, 1.0),
-			"radius": r
+			"x": x, "y": sample_height(x, z) - 0.04, "z": z,
+			"scale": s, "rot_y": rng.range_float(0.0, TAU),
+			"tint": rng.range_float(0.0, 1.0), "variant": variant, "radius": r
 		}
 		bushes.append(bush)
 		var b_bucket: Array = bush_chunks[chunk_index_for(x, z)]
 		b_bucket.append(bush)
 		_register_collider(x, z, r)
 
-	# 5. Grass/weed tufts clustered naturally across clearing edge, road verges & understory (visual only)
+	# 7. 260 woodland ferns (8x8 micro-chunks, visual only — NO collision, shaded understory & log edges)
+	for i in range(FERN_COUNT):
+		var x: float = 0.0
+		var z: float = 0.0
+		var tries: int = 0
+		while tries < 36:
+			if i < 120:
+				# Concentrate near player-accessible woodland trails, logs & clearing fringe
+				var ang: float = rng.range_float(0.0, TAU)
+				var rad: float = rng.range_float(8.5, 58.0)
+				x = clampf(cos(ang) * rad, -116.0, 116.0)
+				z = clampf(2.0 + sin(ang) * rad, -116.0, 116.0)
+			else:
+				x = rng.range_float(-112.0, 112.0)
+				z = rng.range_float(-112.0, 112.0)
+			var in_shelter: bool = absf(x) < BUILDING_HALF_W + 1.5 and absf(z) < BUILDING_HALF_D + 1.5
+			var in_town: bool = is_in_town(x, z, 0.0)
+			var on_road: bool = road_factor(x, z) > 0.08
+			var on_trail: bool = dirt_path_factor(x, z) > 0.56
+			var shade_ok: bool = woodland_density(x, z) > 0.22 or tries > 22
+			if not in_shelter and not in_town and not on_road and not on_trail and shade_ok:
+				break
+			tries += 1
+		var fern := {
+			"x": x, "y": sample_height(x, z) - 0.03, "z": z,
+			"rot_y": rng.range_float(0.0, TAU),
+			"sx": rng.range_float(0.76, 1.38),
+			"sy": rng.range_float(0.68, 1.24),
+			"tint": rng.range_float(0.0, 1.0)
+		}
+		ferns.append(fern)
+		var f_bucket: Array = fern_chunks[detail_chunk_index_for(x, z)]
+		f_bucket.append(fern)
+
+	# 8. 460 grass/weed tufts (8x8 micro-chunks, visual only — concentrated near clearings, glades & road verges)
 	for i in range(GRASS_TUFT_COUNT):
 		var x: float = 0.0
 		var z: float = 0.0
 		var tries: int = 0
 		while tries < 30:
-			var radius: float = rng.range_float(5.5, 58.0) if i < 220 else rng.range_float(42.0, 110.0)
+			var rad: float = rng.range_float(5.5, 52.0) if i < 290 else rng.range_float(44.0, 114.0)
 			var ang: float = rng.range_float(0.0, TAU)
-			x = clampf(cos(ang) * radius, -118.0, 118.0)
-			z = clampf(4.0 + sin(ang) * radius, -118.0, 118.0)
+			x = clampf(cos(ang) * rad, -118.0, 118.0)
+			z = clampf(4.0 + sin(ang) * rad, -118.0, 118.0)
 			var in_shelter: bool = absf(x) < BUILDING_HALF_W + 0.9 and absf(z) < BUILDING_HALF_D + 0.9
-			var on_road: bool = road_factor(x, z) > 0.14
+			var on_road: bool = road_factor(x, z) > 0.14 or is_on_paved_road(x, z)
 			var near_fire: bool = Vector2(x, z).distance_to(CAMPFIRE_POS) < 1.35
 			if not in_shelter and not on_road and not near_fire:
 				break
 			tries += 1
 		var tuft := {
-			"x": x,
-			"y": sample_height(x, z) - 0.03,
-			"z": z,
+			"x": x, "y": sample_height(x, z) - 0.03, "z": z,
 			"rot_y": rng.range_float(0.0, TAU),
-			"sx": rng.range_float(0.75, 1.35),
-			"sy": rng.range_float(0.65, 1.25),
+			"sx": rng.range_float(0.75, 1.38),
+			"sy": rng.range_float(0.65, 1.28),
 			"tint": rng.range_float(0.0, 1.0)
 		}
 		grass_tufts.append(tuft)
-		var g_bucket: Array = grass_chunks[chunk_index_for(x, z)]
+		var g_bucket: Array = grass_chunks[detail_chunk_index_for(x, z)]
 		g_bucket.append(tuft)
 
-	# 6. Campfire stone ring collider
+	# 9. 180 scattered fallen branches (8x8 micro-chunks, visual only — zero collision)
+	for i in range(BRANCH_COUNT):
+		var x: float = 0.0
+		var z: float = 0.0
+		var tries: int = 0
+		while tries < 24:
+			var rad: float = rng.range_float(9.0, 62.0) if i < 110 else rng.range_float(38.0, 110.0)
+			var ang: float = rng.range_float(0.0, TAU)
+			x = clampf(cos(ang) * rad, -114.0, 114.0)
+			z = clampf(sin(ang) * rad, -114.0, 114.0)
+			if (absf(x) > BUILDING_HALF_W + 1.0 or absf(z) > BUILDING_HALF_D + 1.0) and not is_in_town(x, z, -1.0):
+				if road_factor(x, z) < 0.08:
+					break
+			tries += 1
+		var br := {
+			"x": x, "y": sample_height(x, z) + 0.02, "z": z,
+			"rot_y": rng.range_float(0.0, TAU),
+			"scale": rng.range_float(0.75, 1.55),
+			"shade": rng.range_float(0.72, 1.02)
+		}
+		branches.append(br)
+		var br_bucket: Array = branch_chunks[detail_chunk_index_for(x, z)]
+		br_bucket.append(br)
+
+	# 10. 140 small exposed soil/stone patches (8x8 micro-chunks, visual only — zero collision)
+	for i in range(STONE_PATCH_COUNT):
+		var x: float = 0.0
+		var z: float = 0.0
+		var tries: int = 0
+		while tries < 24:
+			x = rng.range_float(-112.0, 112.0)
+			z = rng.range_float(-112.0, 112.0)
+			if (absf(x) > BUILDING_HALF_W + 1.2 or absf(z) > BUILDING_HALF_D + 1.2) and not is_on_paved_road(x, z):
+				if road_factor(x, z) < 0.28:
+					break
+			tries += 1
+		var sp := {
+			"x": x, "y": sample_height(x, z) + 0.01, "z": z,
+			"rot_y": rng.range_float(0.0, TAU),
+			"sx": rng.range_float(0.70, 1.45),
+			"sy": rng.range_float(0.65, 1.25),
+			"shade": rng.range_float(0.78, 1.05)
+		}
+		stone_patches.append(sp)
+		var sp_bucket: Array = stone_chunks[detail_chunk_index_for(x, z)]
+		sp_bucket.append(sp)
+
+	# 11. 240 scattered fallen leaf/litter debris clusters (8x8 micro-chunks, visual only)
+	for i in range(DEBRIS_COUNT):
+		var x: float = 0.0
+		var z: float = 0.0
+		var tries: int = 0
+		while tries < 28:
+			var rad: float = rng.range_float(8.5, 56.0) if i < 150 else rng.range_float(32.0, 110.0)
+			var ang: float = rng.range_float(0.0, TAU)
+			x = clampf(cos(ang) * rad, -114.0, 114.0)
+			z = clampf(sin(ang) * rad, -114.0, 114.0)
+			if (absf(x) > BUILDING_HALF_W + 1.0 or absf(z) > BUILDING_HALF_D + 1.0) and road_factor(x, z) < 0.16 and not is_on_paved_road(x, z):
+				break
+			tries += 1
+		var db := {
+			"x": x, "y": sample_height(x, z) + 0.025, "z": z,
+			"rot_y": rng.range_float(0.0, TAU),
+			"scale": rng.range_float(0.80, 1.55),
+			"tint": rng.range_float(0.0, 1.0)
+		}
+		debris_items.append(db)
+		var db_bucket: Array = debris_chunks[detail_chunk_index_for(x, z)]
+		db_bucket.append(db)
+
+	# 12. Campfire stone ring collider
 	_register_collider(CAMPFIRE_POS.x, CAMPFIRE_POS.y, 0.78)
 
-	# 7. 50 scavengable survival targets (2 inside shelter + 2 near lane + 46 across world)
+	# 13. 50 scavengable survival targets (preserved from E1)
 	targets.append({"x": -2.4, "y": sample_height(-2.4, -1.5) + 0.12, "z": -1.5, "type": 2, "collected": false})
 	targets.append({"x": 2.4, "y": sample_height(2.4, -1.5) + 0.12, "z": -1.5, "type": 3, "collected": false})
 	targets.append({"x": -6.8, "y": sample_height(-6.8, 9.5), "z": 9.5, "type": 0, "collected": false})
@@ -391,11 +854,8 @@ func _generate_world() -> void:
 			tries += 1
 		var p_type: int = i % 5
 		targets.append({
-			"x": x,
-			"y": sample_height(x, z),
-			"z": z,
-			"type": p_type,
-			"collected": false
+			"x": x, "y": sample_height(x, z), "z": z,
+			"type": p_type, "collected": false
 		})
 
 func resolve_player_collision(pos: Vector2) -> Vector2:
@@ -447,6 +907,117 @@ func resolve_player_collision(pos: Vector2) -> Vector2:
 					p.y += (oz / dist) * push
 
 	return p
+
+func is_point_blocked(pos: Vector2, radius: float = 0.45) -> bool:
+	if absf(pos.x) > PLAYER_BOUND or absf(pos.y) > PLAYER_BOUND:
+		return true
+	for box in wall_boxes:
+		var cx: float = float(box["cx"])
+		var cz: float = float(box["cz"])
+		var hx: float = float(box["hx"])
+		var hz: float = float(box["hz"])
+		var closest_x: float = clampf(pos.x, cx - hx, cx + hx)
+		var closest_z: float = clampf(pos.y, cz - hz, cz + hz)
+		var dx: float = pos.x - closest_x
+		var dz: float = pos.y - closest_z
+		if dx * dx + dz * dz < radius * radius:
+			return true
+	var cell: Vector2i = _cell_coords(pos.x, pos.y)
+	for dz in range(-1, 2):
+		var nz: int = cell.y + dz
+		if nz < 0 or nz >= COLLISION_GRID:
+			continue
+		for dx in range(-1, 2):
+			var nx: int = cell.x + dx
+			if nx < 0 or nx >= COLLISION_GRID:
+				continue
+			for item in _collision_cells[nz * COLLISION_GRID + nx]:
+				var min_d: float = radius + float(item["r"])
+				var ox: float = pos.x - float(item["x"])
+				var oz: float = pos.y - float(item["z"])
+				if ox * ox + oz * oz < min_d * min_d:
+					return true
+	return false
+
+func resolve_vehicle_collision(pos: Vector2, yaw: float, vel_xz: Vector2) -> Dictionary:
+	## Stable 6-circle chassis collision proxy against all walls, town props, trees, rocks, logs & stumps.
+	var p := Vector2(clampf(pos.x, -PLAYER_BOUND + 2.2, PLAYER_BOUND - 2.2), clampf(pos.y, -PLAYER_BOUND + 2.2, PLAYER_BOUND - 2.2))
+	var v := vel_xz
+	var hit: bool = false
+	var fwd := Vector2(-sin(yaw), -cos(yaw))
+	var right := Vector2(cos(yaw), -sin(yaw))
+	var sample_offsets: Array[Vector2] = [
+		fwd * 1.48 - right * 0.42,
+		fwd * 1.48 + right * 0.42,
+		-right * 0.42,
+		right * 0.42,
+		-fwd * 1.48 - right * 0.42,
+		-fwd * 1.48 + right * 0.42
+	]
+	var probe_r: float = 0.68
+	for _pass in range(2):
+		for off in sample_offsets:
+			var pt: Vector2 = p + off
+			# Wall AABBs (shelter + all town buildings + interior walls)
+			for box in wall_boxes:
+				var cx: float = float(box["cx"])
+				var cz: float = float(box["cz"])
+				var hx: float = float(box["hx"])
+				var hz: float = float(box["hz"])
+				var closest_x: float = clampf(pt.x, cx - hx, cx + hx)
+				var closest_z: float = clampf(pt.y, cz - hz, cz + hz)
+				var dx: float = pt.x - closest_x
+				var dz: float = pt.y - closest_z
+				var d2: float = dx * dx + dz * dz
+				if d2 < probe_r * probe_r:
+					var n := Vector2.ZERO
+					var push: float = 0.0
+					if d2 < 0.000001:
+						var px_pen: float = hx - absf(pt.x - cx)
+						var pz_pen: float = hz - absf(pt.y - cz)
+						if px_pen < pz_pen:
+							n = Vector2(1.0 if pt.x >= cx else -1.0, 0.0)
+							push = probe_r + px_pen
+						else:
+							n = Vector2(0.0, 1.0 if pt.y >= cz else -1.0)
+							push = probe_r + pz_pen
+					else:
+						var d: float = sqrt(d2)
+						n = Vector2(dx / d, dz / d)
+						push = probe_r - d
+					p += n * push
+					var vn: float = v.dot(n)
+					if vn < 0.0:
+						v -= n * (vn * 1.25)
+						v *= 0.86
+					hit = true
+			# Prop/tree/rock/pole/wreck circle colliders
+			var cell: Vector2i = _cell_coords(pt.x, pt.y)
+			for dz in range(-1, 2):
+				var nz: int = cell.y + dz
+				if nz < 0 or nz >= COLLISION_GRID:
+					continue
+				for dx in range(-1, 2):
+					var nx: int = cell.x + dx
+					if nx < 0 or nx >= COLLISION_GRID:
+						continue
+					for item in _collision_cells[nz * COLLISION_GRID + nx]:
+						var ir: float = float(item["r"])
+						# Ignore tiny saplings/bushes slightly so grass/brush feels natural? Keep solid trunks & boulders!
+						var min_d: float = probe_r + ir
+						var ox: float = pt.x - float(item["x"])
+						var oz: float = pt.y - float(item["z"])
+						var d2: float = ox * ox + oz * oz
+						if d2 < min_d * min_d and d2 > 0.000001:
+							var d: float = sqrt(d2)
+							var n := Vector2(ox / d, oz / d)
+							p += n * (min_d - d)
+							var vn: float = v.dot(n)
+							if vn < 0.0:
+								v -= n * (vn * 1.22)
+								v *= 0.84
+							hit = true
+	return {"pos": p, "vel": v, "hit": hit}
 
 func clamp_camera_pos(focus: Vector3, desired: Vector3) -> Vector3:
 	var result := desired

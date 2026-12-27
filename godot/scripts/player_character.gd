@@ -41,6 +41,22 @@ var _current_roll: float = 0.0
 var _ground_offset_y: float = 0.0
 var _prev_yaw: float = 0.0
 var _is_first_person: bool = false
+var _is_seated_driving: bool = false
+
+# Precomputed seated driving quaternions solved from survivor.glb rest skeleton (10-and-2 grip, bent knees)
+const SEATED_BONES: Dictionary = {
+	"LeftUpLeg": Quaternion(0.73745, 0.16688, 0.08189, 0.64932),
+	"LeftLeg": Quaternion(0.52202, -0.03043, 0.16553, 0.83616),
+	"LeftFoot": Quaternion(-0.43912, 0.16913, -0.15706, 0.86828),
+	"RightUpLeg": Quaternion(0.73704, -0.17004, -0.08550, 0.64850),
+	"RightLeg": Quaternion(0.51994, 0.02826, -0.17196, 0.83623),
+	"RightFoot": Quaternion(-0.44728, -0.10685, 0.13208, 0.87811),
+	"Spine02": Quaternion(-0.06976, 0.00000, 0.00000, 0.99756),
+	"LeftArm": Quaternion(-0.24896, 0.16420, -0.60156, 0.74107),
+	"LeftForeArm": Quaternion(0.29408, 0.15637, -0.24443, 0.91067),
+	"RightArm": Quaternion(-0.24060, -0.17455, 0.60728, 0.73679),
+	"RightForeArm": Quaternion(0.29197, -0.12508, 0.24694, 0.91549)
+}
 
 var _bone_hips: int = -1
 var _bone_spine_low: int = -1
@@ -401,7 +417,50 @@ func set_first_person(enabled: bool) -> void:
 	for mi in _body_meshes:
 		mi.cast_shadow = mode
 	if _fp_arms_root != null:
-		_fp_arms_root.visible = enabled
+		_fp_arms_root.visible = enabled and not _is_seated_driving
+
+func set_seated_driving(enabled: bool, steer_input: float = 0.0) -> void:
+	_is_seated_driving = enabled
+	if enabled:
+		if _idle_ctrl != null:
+			_idle_ctrl.interrupt_for_locomotion()
+		if _anim_player != null:
+			_anim_player.stop()
+		if _fp_arms_root != null:
+			_fp_arms_root.visible = false
+		_model_root.position = Vector3.ZERO
+		_model_root.rotation = Vector3(0.0, _base_model_rot_y, 0.0)
+		_apply_seated_pose(steer_input)
+	else:
+		if _skeleton != null:
+			_skeleton.reset_bone_poses()
+		if _idle_ctrl != null:
+			_idle_ctrl.reset_to_rest(true)
+		_transition_to(AnimState.IDLE, 0.0, 1.0)
+		set_first_person(_is_first_person)
+
+func update_seated_steer(steer_input: float) -> void:
+	if _is_seated_driving:
+		_apply_seated_pose(steer_input)
+
+func _apply_seated_pose(steer_input: float) -> void:
+	if _skeleton == null:
+		return
+	for bname in SEATED_BONES.keys():
+		var bi: int = _skeleton.find_bone(str(bname))
+		if bi >= 0:
+			var q: Quaternion = SEATED_BONES[bname]
+			if bname == "LeftArm" or bname == "RightArm":
+				var sign_s: float = 1.0 if bname == "LeftArm" else -1.0
+				q = (q * Quaternion(Vector3.RIGHT, deg_to_rad(steer_input * sign_s * 6.0))).normalized()
+			_skeleton.set_bone_pose_rotation(bi, q)
+	if _bone_hips >= 0:
+		var rest_p: Vector3 = _skeleton.get_bone_rest(_bone_hips).origin
+		_skeleton.set_bone_pose_position(_bone_hips, Vector3(rest_p.x, rest_p.y - 36.0, rest_p.z))
+
+func set_cabin_hidden(hidden: bool) -> void:
+	for mi in _body_meshes:
+		mi.visible = not hidden
 
 func notify_landed() -> void:
 	_land_timer = 0.28
@@ -482,6 +541,8 @@ func _transition_to(next_state: AnimState, blend: float, speed: float) -> void:
 
 func update_animation(delta: float, horiz_speed: float, grounded: bool, sprinting: bool, facing_yaw: float) -> void:
 	if not _ready_ok:
+		return
+	if _is_seated_driving:
 		return
 
 	_idle_time += delta
