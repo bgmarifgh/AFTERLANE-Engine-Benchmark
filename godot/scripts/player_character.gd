@@ -31,6 +31,7 @@ var _fp_arm_right: Node3D
 var _walk_anim_name: String = ""
 var _run_anim_name: String = ""
 var _state: AnimState = AnimState.IDLE
+var _idle_ctrl: IdleController
 var _prev_speed: float = 0.0
 var _land_timer: float = 0.0
 var _stop_timer: float = 0.0
@@ -71,7 +72,11 @@ func _load_survivor_model() -> void:
 	_normalize_scale_if_needed()
 
 	if _anim_player != null:
+		_idle_ctrl = IdleController.new()
 		_setup_animations()
+		if _skeleton != null:
+			_idle_ctrl.attach_gaze_modifier(_skeleton)
+		_idle_ctrl.reset_to_rest(true)
 		_transition_to(AnimState.IDLE, 0.0, 1.0)
 	_ready_ok = true
 
@@ -171,7 +176,7 @@ func _setup_animations() -> void:
 	if _skeleton != null and _walk_anim_name != "":
 		var walk_anim: Animation = _anim_player.get_animation(_walk_anim_name)
 		var run_anim: Animation = _anim_player.get_animation(_run_anim_name) if _run_anim_name != "" else walk_anim
-		lib.add_animation("idle", _build_idle_animation(walk_anim))
+		IdleController.populate_library(lib, _anim_player, _skeleton)
 		lib.add_animation("stopping", _build_stopping_animation(walk_anim))
 		lib.add_animation("jump", _build_jump_animation(run_anim))
 		lib.add_animation("land", _build_land_animation(walk_anim))
@@ -199,107 +204,41 @@ func _skel_track_path(bone_name: String) -> NodePath:
 	var rel: String = str(_anim_player.get_node(_anim_player.root_node).get_path_to(_skeleton))
 	return NodePath(rel + ":" + bone_name)
 
-func _build_idle_animation(walk_anim: Animation) -> Animation:
-	## Natural grounded standing idle: subtle chest breathing, tiny weight shift, calm head scan.
-	var anim := Animation.new()
-	anim.length = 4.0
-	anim.loop_mode = Animation.LOOP_LINEAR
-
-	var hip_rest: Vector3 = _skeleton.get_bone_rest(_bone_hips).origin if _bone_hips >= 0 else Vector3.ZERO
-	# Center X to avoid crooked lateral lean from mid-stride walk frame
-	var hip_base := Vector3(hip_rest.x, hip_rest.y - 0.6, hip_rest.z)
-	var hips_path: NodePath = _skel_track_path("Hips")
-	var pos_tr: int = anim.add_track(Animation.TYPE_POSITION_3D)
-	anim.track_set_path(pos_tr, hips_path)
-	anim.position_track_insert_key(pos_tr, 0.0, hip_base + Vector3(-0.35, -0.4, 0.0))
-	anim.position_track_insert_key(pos_tr, 1.0, hip_base + Vector3(0.0, 0.15, 0.0))
-	anim.position_track_insert_key(pos_tr, 2.0, hip_base + Vector3(0.45, -0.35, 0.0))
-	anim.position_track_insert_key(pos_tr, 3.0, hip_base + Vector3(0.0, 0.2, 0.0))
-	anim.position_track_insert_key(pos_tr, 4.0, hip_base + Vector3(-0.35, -0.4, 0.0))
-
-	var key_bones: Array[String] = [
-		"Hips", "Spine02", "Spine01", "Spine", "neck", "Head",
-		"LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand",
-		"RightShoulder", "RightArm", "RightForeArm", "RightHand",
-		"LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase",
-		"RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"
-	]
-	for bname in key_bones:
-		var bi: int = _skeleton.find_bone(bname)
-		if bi < 0:
-			continue
-		var rest_q: Quaternion = _skeleton.get_bone_rest(bi).basis.get_rotation_quaternion()
-		var q_a: Quaternion = _sample_track_quat(walk_anim, bname, 0.24, rest_q)
-		var q_b: Quaternion = _sample_track_quat(walk_anim, bname, 0.74, rest_q)
-		var q_mid: Quaternion = q_a.slerp(q_b, 0.5).normalized()
-
-		# Keep legs/feet planted flat beneath hips (rest stance eliminates floating/tilted boots)
-		if bname == "LeftUpLeg" or bname == "RightUpLeg":
-			q_mid = rest_q.slerp(q_mid, 0.22).normalized()
-		elif bname == "LeftLeg" or bname == "RightLeg":
-			q_mid = rest_q.slerp(q_mid, 0.20).normalized()
-		elif bname == "LeftFoot" or bname == "RightFoot" or bname == "LeftToeBase" or bname == "RightToeBase":
-			q_mid = rest_q
-
-		var rot_tr: int = anim.add_track(Animation.TYPE_ROTATION_3D)
-		anim.track_set_path(rot_tr, _skel_track_path(bname))
-
-		var q0: Quaternion = q_mid
-		var q1: Quaternion = q_mid
-		var q2: Quaternion = q_mid
-		if bname == "Spine01":
-			q1 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(-2.4))).normalized()
-			q2 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(-0.8))).normalized()
-		elif bname == "Spine":
-			q1 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(-2.0))).normalized()
-			q2 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(-0.6))).normalized()
-		elif bname == "Head":
-			q0 = (q_mid * Quaternion(Vector3.UP, deg_to_rad(-5.0))).normalized()
-			q1 = (q_mid * Quaternion(Vector3.UP, deg_to_rad(1.5)) * Quaternion(Vector3.RIGHT, deg_to_rad(1.4))).normalized()
-			q2 = (q_mid * Quaternion(Vector3.UP, deg_to_rad(5.5)) * Quaternion(Vector3.RIGHT, deg_to_rad(0.8))).normalized()
-		elif bname == "LeftShoulder":
-			q1 = (q_mid * Quaternion(Vector3.FORWARD, deg_to_rad(2.0))).normalized()
-		elif bname == "RightShoulder":
-			q1 = (q_mid * Quaternion(Vector3.FORWARD, deg_to_rad(-2.0))).normalized()
-		elif bname == "LeftArm":
-			q0 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(1.8))).normalized()
-			q1 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(-1.6))).normalized()
-			q2 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(0.6))).normalized()
-		elif bname == "RightArm":
-			q0 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(-1.6))).normalized()
-			q1 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(1.8))).normalized()
-			q2 = (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(-0.4))).normalized()
-		elif bname == "Hips":
-			q0 = (rest_q * Quaternion(Vector3.FORWARD, deg_to_rad(0.9))).normalized()
-			q1 = rest_q
-			q2 = (rest_q * Quaternion(Vector3.FORWARD, deg_to_rad(-0.9))).normalized()
-
-		anim.rotation_track_insert_key(rot_tr, 0.0, q0)
-		anim.rotation_track_insert_key(rot_tr, 1.35, q1)
-		anim.rotation_track_insert_key(rot_tr, 2.7, q2)
-		anim.rotation_track_insert_key(rot_tr, 4.0, q0)
-	return anim
-
 func _build_stopping_animation(walk_anim: Animation) -> Animation:
-	## Brief cushioned momentum settle when stopping from movement into IDLE.
+	## Brief cushioned momentum settle when stopping from movement into natural resting stance.
 	var anim := Animation.new()
 	anim.length = 0.24
 	anim.loop_mode = Animation.LOOP_NONE
 
+	var rest_stance: Dictionary = IdlePoses.STANCES["rest"]
+	var rest_hoff: Vector3 = rest_stance["hoff"] as Vector3
 	var hip_rest: Vector3 = _skeleton.get_bone_rest(_bone_hips).origin if _bone_hips >= 0 else Vector3.ZERO
 	var pos_tr: int = anim.add_track(Animation.TYPE_POSITION_3D)
 	anim.track_set_path(pos_tr, _skel_track_path("Hips"))
-	anim.position_track_insert_key(pos_tr, 0.0, Vector3(hip_rest.x, hip_rest.y - 2.6, hip_rest.z + 1.4))
-	anim.position_track_insert_key(pos_tr, 0.14, Vector3(hip_rest.x, hip_rest.y - 1.2, hip_rest.z + 0.5))
-	anim.position_track_insert_key(pos_tr, 0.24, Vector3(hip_rest.x, hip_rest.y - 0.6, hip_rest.z))
+	anim.position_track_insert_key(pos_tr, 0.0, Vector3(hip_rest.x, hip_rest.y - 2.4, hip_rest.z + 1.4))
+	anim.position_track_insert_key(pos_tr, 0.14, (hip_rest + rest_hoff) + Vector3(0.0, -0.7, 0.4))
+	anim.position_track_insert_key(pos_tr, 0.24, hip_rest + rest_hoff)
 
 	if _bone_spine_low >= 0:
 		var rest_q: Quaternion = _skeleton.get_bone_rest(_bone_spine_low).basis.get_rotation_quaternion()
 		var q_mid: Quaternion = _sample_track_quat(walk_anim, "Spine02", 0.25, rest_q)
 		var tr: int = anim.add_track(Animation.TYPE_ROTATION_3D)
 		anim.track_set_path(tr, _skel_track_path("Spine02"))
-		anim.rotation_track_insert_key(tr, 0.0, (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(7.5))).normalized())
+		anim.rotation_track_insert_key(tr, 0.0, (q_mid * Quaternion(Vector3.RIGHT, deg_to_rad(7.0))).normalized())
 		anim.rotation_track_insert_key(tr, 0.24, rest_q)
+
+	for arm_dict in [IdlePoses.LEFT_ARMS["rest_l"], IdlePoses.RIGHT_ARMS["rest_r"]]:
+		var ad: Dictionary = arm_dict
+		for bname in ad.keys():
+			var bi: int = _skeleton.find_bone(str(bname))
+			if bi < 0:
+				continue
+			var q_tgt: Quaternion = ad[bname]
+			var q_cur: Quaternion = _sample_track_quat(walk_anim, str(bname), 0.25, q_tgt)
+			var tr: int = anim.add_track(Animation.TYPE_ROTATION_3D)
+			anim.track_set_path(tr, _skel_track_path(str(bname)))
+			anim.rotation_track_insert_key(tr, 0.0, q_cur)
+			anim.rotation_track_insert_key(tr, 0.24, q_tgt)
 	return anim
 
 func _build_jump_animation(run_anim: Animation) -> Animation:
@@ -336,12 +275,15 @@ func _build_land_animation(walk_anim: Animation) -> Animation:
 	anim.length = 0.28
 	anim.loop_mode = Animation.LOOP_NONE
 
+	var rest_stance: Dictionary = IdlePoses.STANCES["rest"]
+	var rest_hoff: Vector3 = rest_stance["hoff"] as Vector3
+	var rest_bones: Dictionary = rest_stance["bones"]
 	var hip_rest: Vector3 = _skeleton.get_bone_rest(_bone_hips).origin if _bone_hips >= 0 else Vector3.ZERO
 	var pos_tr: int = anim.add_track(Animation.TYPE_POSITION_3D)
 	anim.track_set_path(pos_tr, _skel_track_path("Hips"))
 	anim.position_track_insert_key(pos_tr, 0.0, Vector3(hip_rest.x, hip_rest.y - 7.8, hip_rest.z))
 	anim.position_track_insert_key(pos_tr, 0.14, Vector3(hip_rest.x, hip_rest.y - 3.6, hip_rest.z))
-	anim.position_track_insert_key(pos_tr, 0.28, Vector3(hip_rest.x, hip_rest.y - 0.6, hip_rest.z))
+	anim.position_track_insert_key(pos_tr, 0.28, hip_rest + rest_hoff)
 
 	if _bone_spine_low >= 0:
 		var rest_q: Quaternion = _skeleton.get_bone_rest(_bone_spine_low).basis.get_rotation_quaternion()
@@ -355,11 +297,12 @@ func _build_land_animation(walk_anim: Animation) -> Animation:
 		if bi < 0:
 			continue
 		var rest_q: Quaternion = _skeleton.get_bone_rest(bi).basis.get_rotation_quaternion()
+		var end_q: Quaternion = rest_bones.get(bname, rest_q)
 		var q_base: Quaternion = _sample_track_quat(walk_anim, bname, 0.25, rest_q)
 		var tr: int = anim.add_track(Animation.TYPE_ROTATION_3D)
 		anim.track_set_path(tr, _skel_track_path(bname))
 		anim.rotation_track_insert_key(tr, 0.0, rest_q.slerp(q_base, 0.45).normalized())
-		anim.rotation_track_insert_key(tr, 0.28, rest_q)
+		anim.rotation_track_insert_key(tr, 0.28, end_q)
 	return anim
 
 func _build_first_person_arms() -> void:
@@ -469,7 +412,12 @@ func trigger_interact_gesture() -> void:
 		tw.tween_property(_fp_arm_right, "position:z", -0.52, 0.11)
 		tw.tween_property(_fp_arm_right, "position:z", -0.34, 0.18)
 
+func current_idle_label() -> String:
+	return _idle_ctrl.current_label() if _idle_ctrl != null else "REST"
+
 func current_state_name() -> String:
+	if _state == AnimState.IDLE and _idle_ctrl != null:
+		return "IDLE:" + _idle_ctrl.current_label()
 	return STATE_NAMES[int(_state)]
 
 func get_stats() -> Dictionary:
@@ -478,7 +426,9 @@ func get_stats() -> Dictionary:
 		"verts": _mesh_verts,
 		"bones": _bone_count,
 		"cull": "CULL_BACK",
-		"state": current_state_name()
+		"state": current_state_name(),
+		"idle_variant": current_idle_label(),
+		"idle_variants_total": IdleController.IDLE_DEFS.size()
 	}
 
 func _blend_time(from_s: AnimState, to_s: AnimState) -> float:
@@ -489,18 +439,22 @@ func _blend_time(from_s: AnimState, to_s: AnimState) -> float:
 	if to_s == AnimState.STOPPING:
 		return 0.16
 	if from_s == AnimState.STOPPING and to_s == AnimState.IDLE:
-		return 0.24
+		return 0.28
 	if from_s == AnimState.IDLE and to_s == AnimState.WALK:
-		return 0.16
+		return 0.14
 	if (from_s == AnimState.WALK and to_s == AnimState.RUN) or (from_s == AnimState.RUN and to_s == AnimState.WALK):
 		return 0.20
 	if to_s == AnimState.SPRINT or from_s == AnimState.SPRINT:
-		return 0.18
+		return 0.16
 	return 0.22
 
 func _anim_clip_for_state(s: AnimState) -> String:
 	match s:
 		AnimState.IDLE:
+			if _idle_ctrl != null:
+				var p: String = _idle_ctrl.current_clip_path()
+				if _anim_player.has_animation(p):
+					return p
 			return "afterlane/idle" if _anim_player.has_animation("afterlane/idle") else ""
 		AnimState.STOPPING:
 			return "afterlane/stopping" if _anim_player.has_animation("afterlane/stopping") else "afterlane/idle"
@@ -566,7 +520,18 @@ func update_animation(delta: float, horiz_speed: float, grounded: bool, sprintin
 		next_state = AnimState.IDLE
 		play_speed = 1.0
 
-	_transition_to(next_state, _blend_time(_state, next_state), play_speed)
+	if _idle_ctrl != null:
+		if next_state == AnimState.IDLE:
+			var next_idle_clip: String = _idle_ctrl.step(delta, true)
+			if _state != AnimState.IDLE:
+				_transition_to(AnimState.IDLE, _blend_time(_state, AnimState.IDLE), 1.0)
+			elif next_idle_clip != "" and _anim_player != null and _anim_player.has_animation(next_idle_clip):
+				_anim_player.play(next_idle_clip, _idle_ctrl.current_blend_in(), 1.0)
+		else:
+			_idle_ctrl.interrupt_for_locomotion()
+			_transition_to(next_state, _blend_time(_state, next_state), play_speed)
+	else:
+		_transition_to(next_state, _blend_time(_state, next_state), play_speed)
 
 	# Foot-grounding offset: FK analysis showed walk/run boot soles sit ~3.2 cm higher than rest stance
 	var target_ground_y: float = -0.032 if next_state in [AnimState.WALK, AnimState.RUN, AnimState.SPRINT] else 0.0

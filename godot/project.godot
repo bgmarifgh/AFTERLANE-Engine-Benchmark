@@ -1,15 +1,15 @@
 ; Engine configuration file.
-; AFTERLANE — v0.4 Human Character Realism Overhaul (Godot 4.4.1, GL Compatibility)
+; AFTERLANE — v0.4.1 Advanced Natural Human Idle Behaviour (Godot 4.4.1, GL Compatibility)
 ; Target: Redmi Note 7 Pro (Snapdragon 675 / Adreno 612 / Android 10 / ARM64)
-; NOTE: Optimized single-sided character & diagnostics; v0.4 physical-device validation pending.
+; NOTE: Optimized single-sided character & 21-state idle system; v0.4.1 physical-device validation pending.
 
 config_version=5
 
 [application]
 
 config/name="AFTERLANE"
-config/description="AFTERLANE v0.4 — Realistic rigged human survivor, animation state machine, idle/move FPS diagnostics."
-config/version="0.4.0"
+config/description="AFTERLANE v0.4.1 — Realistic rigged survivor with 21-state natural human idle system and independent head/neck gaze."
+config/version="0.4.1"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"

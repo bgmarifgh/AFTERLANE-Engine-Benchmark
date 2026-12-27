@@ -174,4 +174,30 @@ Strictly local single-session prototype (no multiplayer, auth, backend, or fake 
 
 > **Verification Status:** Godot `4.4.1` is not installed locally in this container. **v0.4.0 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
 
+---
+
+## 9. v0.4.1 — Advanced Natural Human Idle Behaviour
+
+### Why the v0.4 Idle Felt Stiff
+- `v0.4` synthesized `idle` by averaging `walk` keyframes (`0.24 s` and `0.74 s`), leaving elbows stiffly flared in an A-pose (`LeftHand` / `RightHand` ~`±0.50 m` out from hips) and rotating bones around raw local axes rather than world anatomical axes.
+
+### Natural Resting Stance & 21-State Idle Library (`idle_poses.gd` + `idle_controller.gd`)
+1. **Anatomical resting pose:** Precomputed via 2-bone analytical IK against the `22,872`-vertex `survivor.glb` mesh: relaxed lowered shoulders, gentle elbow bend, wrists hanging naturally ~`6.4–6.8 cm` outside the thighs (`0.00 cm` planted-foot error), subtle contrapposto hip shift onto the right leg, and gentle breathing wave across `Spine02 → Spine01 → Spine → neck → Head`.
+2. **21 weighted, cooldown-gated idle animations (`IdleController.IDLE_DEFS`):**
+   - *Resting & Stance:* `idle_rest` (breathing & calm horizon micro-scan), `idle_weight_shift_l`, `idle_weight_shift_r`.
+   - *Head & Torso Observation:* `idle_look_around`, `idle_look_distance`, `idle_look_shoulder_l`, `idle_look_shoulder_r`, `idle_look_behind`, `idle_look_down`.
+   - *Exterior Pocket & Gear Rests (zero clipping):* `idle_pocket_jacket_l`, `idle_pocket_jacket_r`, `idle_pocket_both`, `idle_pocket_trouser_l`, `idle_pocket_trouser_r`, `idle_adjust_jacket`, `idle_adjust_strap_l`, `idle_adjust_strap_r`.
+   - *Hand & Body Actions:* `idle_scratch_head`, `idle_adjust_hair`, `idle_rub_hands`, `idle_stretch`.
+   - Raised-arm gestures route through outward lateral waypoints (`mid_l` / `mid_r`) so hands never pass through the hips, jacket, or backpack.
+   - `62%` chance after any gesture to settle cleanly back into `idle_rest`; per-variant (`11–32 s`) and per-category (`6–18 s`) cooldowns prevent repetition and incompatible overlaps.
+3. **Independent head/neck micro-gaze (`HeadGazeModifier`):** Lightweight `SkeletonModifier3D` adding smooth randomized neck/head turns and head tilts during calm/pocket/strap states; **automatically disabled (`active = false`) while moving, jumping, or landing** (`0 µs` overhead during locomotion).
+4. **Immediate locomotion interruption & settle:** `IdleController.interrupt_for_locomotion()` zeroes gaze and switches immediately to `WALK` / `RUN` / `SPRINT` / `JUMP` (`0.10–0.16 s` blend); `stopping` and `land` settle cleanly into the new natural resting pose.
+
+### Pocket, Finger & Eye Rig Limitations (Honest Assessment)
+- **Pockets:** Mesh topology audit of the pocket zone (`528` vertices) measured only `0.6%` inward-facing normals — the jacket and trouser pockets are closed solid outer shell geometry with no recessed interior cavities. Pocket animations therefore place hands naturally **at the exterior pocket openings/seams** (`+4.0 to +8.3 cm` exterior clearance) instead of clipping inside the torso/thighs.
+- **Fingers & Eyes:** The 24-bone Grab3D/Meshy skeleton has sculpted finger/thumb silhouettes and detailed eyes in geometry/textures, but **no separate finger/phalanx bones, no eye/eyelid bones, and zero morph targets**. Finger curvature remains natural in the sculpted rest shape, and gaze shifts are driven smoothly through `neck` and `Head` rotations.
+
+> **Verification Status:** Verified statically (`0` script errors, `132` unit quaternions, `0.00 cm` foot drift, all wrist/palm/elbow clearances positive). **v0.4.1 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
+
+
 

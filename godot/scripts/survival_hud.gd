@@ -174,7 +174,7 @@ func _build_ui() -> void:
 	_metrics_panel.add_child(mbox)
 
 	var mtitle := Label.new()
-	mtitle.text = "AFTERLANE v0.4 · GODOT 4.4.1 (GL Compat)"
+	mtitle.text = "AFTERLANE v0.4.1 · GODOT 4.4.1 (GL Compat)"
 	mtitle.add_theme_font_size_override("font_size", 11)
 	mtitle.modulate = Color(0.95, 0.72, 0.30)
 	mbox.add_child(mtitle)

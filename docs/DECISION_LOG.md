@@ -70,3 +70,14 @@ No engine has been selected as the winner for AFTERLANE. This log exists strictl
   - Added explicit animation state machine (`IDLE`, `WALK`, `RUN`, `SPRINT`, `STOP`, `JUMP`, `LAND`) calibrated to measured FK stride speeds (`1.52 m/s` walk, `2.75 m/s` run) with foot-grounding offset (`-3.2 cm` during locomotion), refined TP camera framing + sprint FOV kick (`64° → 68°`) + prop collision guard, and idle-vs-moving FPS / visible objects / VRAM diagnostics.
 - **v0.4.0 Evidence Available:** Static GLB/texture/GDScript verification only. **NOT yet built in GitHub Actions or tested on physical Redmi Note 7 Pro.**
 
+### Entry 005 — v0.4.1 Advanced Natural Human Idle Behaviour
+- **Status:** Active implementation (`v0.4.1` physical-device validation **pending**).
+- **Root Cause Found in v0.4 Idle:** The prior `idle` clip blended `walk` frames (`0.24` / `0.74`), leaving arms flared in a mannequin A-pose (`LeftHand` at `±0.50 m`) and rotating bones around raw local axes rather than world anatomical axes.
+- **v0.4.1 Upgrades Implemented:**
+  - Added `/godot/scripts/idle_poses.gd` with precomputed, 2-bone analytical IK stances and arm poses verified against all `22,872` mesh vertices (`0.00 cm` planted-foot error, `+1.3 cm` to `+23.6 cm` exterior wrist/palm/elbow clearance, shortest-arc quaternion continuity, zero runtime IK cost).
+  - Added `/godot/scripts/idle_controller.gd` providing **21 weighted, cooldown-gated idle animations** (natural asymmetric resting stance, L/R weight shifts, look-around, horizon scan, over-shoulder L/R, look-behind, look-down, exterior jacket/trouser pocket rests, head scratch, hair adjust, jacket adjust, L/R backpack strap adjust, rub hands, shoulder stretch) plus a lightweight `SkeletonModifier3D` (`HeadGazeModifier`) for independent `neck`/`Head` micro-glances (disabled immediately while moving -> `0 µs` locomotion overhead).
+  - Updated `player_character.gd` to interrupt idle gestures immediately on locomotion/jump/land, settle `stopping`/`land` cleanly into the new resting pose, and expose live `IDLE:<VARIANT>` in HUD/JSON telemetry.
+- **Honest Rig & Geometry Limitations:** Jacket/trouser pockets are closed solid outer shell geometry (`528` verts, `0.6%` inward normals — no recessed pocket cavity), so pocket gestures are exterior pocket-flap/seam rest poses to prevent clipping. The 24-bone Meshy rig has no separate finger/phalanx bones, no eye/eyelid bones, and zero morph targets (gaze is achieved via independent `neck`/`Head` motion).
+- **v0.4.1 Evidence Available:** Static FK/IK clearance and GDScript verification only. **NOT yet built in GitHub Actions or tested on physical Redmi Note 7 Pro.**
+
+

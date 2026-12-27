@@ -185,8 +185,8 @@ func export_json(scene_config: Dictionary) -> String:
 	var ver_info: Dictionary = Engine.get_version_info()
 	var payload := {
 		"app": "AFTERLANE",
-		"phase": "phase_3_v04_character_realism",
-		"version": "0.4.0",
+		"phase": "phase_3_v041_natural_idle",
+		"version": "0.4.1",
 		"engine": "godot_" + str(ver_info.get("string", "4.4.1")),
 		"renderer": "gl_compatibility",
 		"gpu_adapter": RenderingServer.get_video_adapter_name(),
