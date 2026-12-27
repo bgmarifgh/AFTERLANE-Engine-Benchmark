@@ -11,10 +11,10 @@ const JUMP_VELOCITY: float = 7.4
 const BASE_FOV: float = 64.0
 const SPRINT_FOV: float = 68.0
 
-const INTRO_DURATION: float = 2.6
-const INTRO_START_YAW: float = PI - 0.56
-const INTRO_START_PITCH: float = 0.14 # ~8 deg hero framing of face, jacket & backpack
-const INTRO_START_DIST: float = 3.25
+const INTRO_DURATION: float = 2.8
+const INTRO_START_YAW: float = PI - 0.58
+const INTRO_START_PITCH: float = 0.14
+const INTRO_START_DIST: float = 3.45
 
 const QUALITY_PRESETS: Array[Dictionary] = [
 	{
@@ -23,11 +23,12 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"shadows": false,
 		"shadow_size": 512,
 		"shadow_dist": 0.0,
-		"tree_lod0_end": 30.0,
+		"tree_lod0_end": 28.0,
 		"tree_lod1_end": 78.0,
-		"rock_lod0_end": 28.0,
+		"rock_lod0_end": 26.0,
 		"rock_end": 54.0,
-		"cam_far": 135.0,
+		"grass_on": false,
+		"cam_far": 320.0,
 		"filmic": false
 	},
 	{
@@ -37,10 +38,11 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"shadow_size": 512,
 		"shadow_dist": 52.0,
 		"tree_lod0_end": 42.0,
-		"tree_lod1_end": 108.0,
+		"tree_lod1_end": 112.0,
 		"rock_lod0_end": 34.0,
-		"rock_end": 72.0,
-		"cam_far": 165.0,
+		"rock_end": 74.0,
+		"grass_on": true,
+		"cam_far": 480.0,
 		"filmic": true
 	},
 	{
@@ -50,10 +52,11 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"shadow_size": 1024,
 		"shadow_dist": 85.0,
 		"tree_lod0_end": 56.0,
-		"tree_lod1_end": 145.0,
+		"tree_lod1_end": 148.0,
 		"rock_lod0_end": 48.0,
-		"rock_end": 105.0,
-		"cam_far": 200.0,
+		"rock_end": 108.0,
+		"grass_on": true,
+		"cam_far": 520.0,
 		"filmic": true
 	}
 ]
@@ -66,6 +69,8 @@ const PICKUP_COLORS: Array[Color] = [
 	Color(0.88, 0.34, 0.32)  # Medkit
 ]
 
+const ENV_GLB_DIR: String = "res://assets/environment/"
+
 var _layout: WorldLayout
 var _survival: SurvivalState
 var _telemetry: TelemetryRecorder
@@ -73,6 +78,7 @@ var _hud: SurvivalHud
 
 var _shared_mat: StandardMaterial3D
 var _env: Environment
+var _sky_mat: ProceduralSkyMaterial
 var _sun: DirectionalLight3D
 var _camera: Camera3D
 var _player: Node3D
@@ -80,6 +86,7 @@ var _player_char: PlayerCharacter
 
 var _tree_chunks_data: Array[Dictionary] = []
 var _rock_chunks_data: Array[Dictionary] = []
+var _grass_mm_node: MultiMeshInstance3D
 var _pickup_mm: MultiMesh
 var _beacon: MeshInstance3D
 
@@ -88,8 +95,8 @@ var _campfire_light: OmniLight3D
 
 var _quality_idx: int = 1 # Default: Balanced
 var _is_first_person: bool = false
-var _yaw: float = 0.0
-var _pitch: float = deg_to_rad(13.0)
+var _yaw: float = -0.34 # Looks north-east across clearing, campfire, shelter, road & hills
+var _pitch: float = deg_to_rad(12.0)
 var _cam_dist: float = 6.2
 var _cam_mouse_drag: bool = false
 var _head_bob_t: float = 0.0
@@ -101,7 +108,7 @@ var _vel_y: float = 0.0
 var _grounded: bool = true
 
 var _day_number: int = 1
-var _day_progress: float = 0.30 # Start ~07:12 morning
+var _day_progress: float = 0.31 # Crisp early morning sunlight (~07:26) framing terrain relief
 var _cycle_enabled: bool = true
 var _sky_update_timer: float = 0.0
 
@@ -122,8 +129,11 @@ func _ready() -> void:
 
 	_setup_environment_and_sun()
 	_build_terrain()
+	_build_distant_hills()
 	_build_building()
+	_build_hero_props()
 	_build_chunked_environment()
+	_build_grass_tufts()
 	_build_pickups()
 	_build_campfire()
 	_build_player()
@@ -136,14 +146,27 @@ func _ready() -> void:
 	_hud.update_survival(_survival)
 
 func _setup_environment_and_sun() -> void:
+	_sky_mat = ProceduralSkyMaterial.new()
+	_sky_mat.sky_curve = 0.14
+	_sky_mat.ground_curve = 0.06
+	_sky_mat.sun_angle_max = 18.0
+	_sky_mat.sun_curve = 0.08
+	_sky_mat.energy_multiplier = 1.0
+
+	var sky := Sky.new()
+	sky.sky_material = _sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_32
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+
 	_env = Environment.new()
-	_env.background_mode = Environment.BG_COLOR
+	_env.background_mode = Environment.BG_SKY
+	_env.sky = sky
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_env.ambient_light_color = Color(0.55, 0.62, 0.68)
 	_env.ambient_light_energy = 0.66
 	_env.fog_enabled = true
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	_env.fog_density = 0.0072
+	_env.fog_density = 0.0042
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 
 	var world_env := WorldEnvironment.new()
@@ -162,25 +185,102 @@ func _setup_environment_and_sun() -> void:
 func _build_terrain() -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = "Terrain"
-	mi.mesh = MeshFactory.build_terrain_mesh(56)
-	mi.material_override = _shared_mat
+	mi.mesh = MeshFactory.build_terrain_mesh(72)
+	mi.material_override = MeshFactory.make_terrain_shader_material()
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+
+func _build_distant_hills() -> void:
+	var hills := MeshInstance3D.new()
+	hills.name = "DistantHorizonHills"
+	hills.mesh = MeshFactory.build_distant_hills_mesh()
+	hills.material_override = _shared_mat
+	hills.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(hills)
 
 func _build_building() -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = "AbandonedShelter"
 	mi.mesh = MeshFactory.build_building_mesh()
-	mi.material_override = _shared_mat
 	mi.position = Vector3(0.0, WorldLayout.sample_height(0.0, 0.0), 0.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(mi)
 
+func _find_first_mesh_instance(node: Node) -> MeshInstance3D:
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		return node as MeshInstance3D
+	for child in node.get_children():
+		var found := _find_first_mesh_instance(child)
+		if found != null:
+			return found
+	return null
+
+func _load_glb_scene(asset_name: String) -> PackedScene:
+	var path: String = ENV_GLB_DIR + asset_name + ".glb"
+	if ResourceLoader.exists(path):
+		return ResourceLoader.load(path) as PackedScene
+	return null
+
+func _extract_glb_mesh_and_mat(asset_name: String) -> Dictionary:
+	var scene := _load_glb_scene(asset_name)
+	if scene == null:
+		return {}
+	var inst := scene.instantiate()
+	var mi := _find_first_mesh_instance(inst)
+	var result: Dictionary = {}
+	if mi != null and mi.mesh != null:
+		var mat: Material = mi.get_active_material(0)
+		result = {"mesh": mi.mesh, "material": mat}
+	inst.free()
+	return result
+
+func _build_hero_props() -> void:
+	var cache: Dictionary = {}
+	for i in range(_layout.hero_props.size()):
+		var hp: Dictionary = _layout.hero_props[i]
+		var asset_name: String = str(hp["asset"])
+		if not cache.has(asset_name):
+			cache[asset_name] = _load_glb_scene(asset_name)
+		var scene: PackedScene = cache[asset_name]
+		if scene == null:
+			continue
+		var node := scene.instantiate() as Node3D
+		if node == null:
+			continue
+		node.name = "HeroProp_%s_%d" % [asset_name, i]
+		node.position = Vector3(float(hp["x"]), float(hp["y"]), float(hp["z"]))
+		node.rotation.y = float(hp["rot_y"])
+		node.scale = hp["scale"] as Vector3
+		_set_shadow_recursive(node, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+		add_child(node)
+
+func _set_shadow_recursive(node: Node, mode: GeometryInstance3D.ShadowCastingSetting) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = mode
+	for child in node.get_children():
+		_set_shadow_recursive(child, mode)
+
 func _build_chunked_environment() -> void:
-	var tree_lod0_mesh: ArrayMesh = MeshFactory.build_tree_lod0_mesh()
-	var tree_lod1_mesh: ArrayMesh = MeshFactory.build_tree_lod1_mesh()
-	var rock_lod0_mesh: ArrayMesh = MeshFactory.build_rock_lod0_mesh()
-	var rock_lod1_mesh: ArrayMesh = MeshFactory.build_rock_lod1_mesh()
+	var bark_mat := MeshFactory.make_pbr_material("bark_albedo.jpg", "bark_normal.jpg", 0.94, 1.0, 0.90)
+	var leaf_mats: Array[StandardMaterial3D] = [
+		MeshFactory.make_foliage_material("foliage_spruce.png", 0.42),
+		MeshFactory.make_foliage_material("foliage_pine.png", 0.40),
+		MeshFactory.make_foliage_material("foliage_broadleaf.png", 0.44)
+	]
+
+	var tree_lod0_meshes: Array[ArrayMesh] = []
+	var tree_lod1_meshes: Array[ArrayMesh] = []
+	for sp in range(3):
+		tree_lod0_meshes.append(MeshFactory.build_tree_mesh(sp, 0, bark_mat, leaf_mats[sp]))
+		tree_lod1_meshes.append(MeshFactory.build_tree_mesh(sp, 1, bark_mat, leaf_mats[sp]))
+
+	# Real CC0 photogrammetry boulder for instanced rock chunks (fallback if missing)
+	var rock0_info := _extract_glb_mesh_and_mat("boulder_01")
+	var rock1_info := _extract_glb_mesh_and_mat("boulder_01_lod1")
+	var rock_lod0_mesh: Mesh = rock0_info.get("mesh", null) as Mesh
+	var rock_lod0_mat: Material = rock0_info.get("material", _shared_mat) as Material
+	var rock_lod1_mesh: Mesh = rock1_info.get("mesh", rock_lod0_mesh) as Mesh
+	var rock_lod1_mat: Material = rock1_info.get("material", rock_lod0_mat) as Material
 
 	var total_chunks: int = WorldLayout.CHUNK_GRID * WorldLayout.CHUNK_GRID
 	var half: float = WorldLayout.HALF_WORLD
@@ -193,55 +293,74 @@ func _build_chunked_environment() -> void:
 		var cz: float = -half + (float(gz) + 0.5) * cs
 		var center := Vector3(cx, WorldLayout.sample_height(cx, cz), cz)
 
-		# Trees in this 64m x 64m chunk
+		# Split trees per chunk by species (0=spruce, 1=pine, 2=broadleaf)
 		var t_list: Array = _layout.tree_chunks[idx]
 		if not t_list.is_empty():
-			var mm0 := MultiMesh.new()
-			mm0.transform_format = MultiMesh.TRANSFORM_3D
-			mm0.use_colors = true
-			mm0.mesh = tree_lod0_mesh
-			mm0.instance_count = t_list.size()
+			var buckets: Array = [[], [], []]
+			for t in t_list:
+				var sp: int = clampi(int(t.get("species", 0)), 0, 2)
+				(buckets[sp] as Array).append(t)
 
-			var mm1 := MultiMesh.new()
-			mm1.transform_format = MultiMesh.TRANSFORM_3D
-			mm1.use_colors = true
-			mm1.mesh = tree_lod1_mesh
-			mm1.instance_count = t_list.size()
+			var lod0_nodes: Array[MultiMeshInstance3D] = []
+			var lod1_nodes: Array[MultiMeshInstance3D] = []
+			var chunk_tree_count: int = 0
 
-			for i in range(t_list.size()):
-				var t: Dictionary = t_list[i]
-				var s: float = float(t["scale"])
-				var age_t: float = float(t["age_tint"])
-				var local_pos := Vector3(float(t["x"]) - center.x, float(t["y"]) - center.y, float(t["z"]) - center.z)
-				var basis := Basis(Vector3.UP, float(t["rot_y"])).scaled(Vector3(s, s, s))
-				var xform := Transform3D(basis, local_pos)
-				# Subtle deterministic pine/olive/dry foliage variation
-				var tint := Color(0.92, 0.94, 0.88).lerp(Color(1.06, 0.96, 0.82), age_t)
-				mm0.set_instance_transform(i, xform)
-				mm0.set_instance_color(i, tint)
-				mm1.set_instance_transform(i, xform)
-				mm1.set_instance_color(i, tint)
+			for sp in range(3):
+				var sp_list: Array = buckets[sp]
+				if sp_list.is_empty():
+					continue
+				var mm0 := MultiMesh.new()
+				mm0.transform_format = MultiMesh.TRANSFORM_3D
+				mm0.use_colors = true
+				mm0.mesh = tree_lod0_meshes[sp]
+				mm0.instance_count = sp_list.size()
 
-			var n0 := MultiMeshInstance3D.new()
-			n0.multimesh = mm0
-			n0.material_override = _shared_mat
-			n0.position = center
-			n0.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			add_child(n0)
+				var mm1 := MultiMesh.new()
+				mm1.transform_format = MultiMesh.TRANSFORM_3D
+				mm1.use_colors = true
+				mm1.mesh = tree_lod1_meshes[sp]
+				mm1.instance_count = sp_list.size()
 
-			var n1 := MultiMeshInstance3D.new()
-			n1.multimesh = mm1
-			n1.material_override = _shared_mat
-			n1.position = center
-			n1.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			n1.visible = false
-			add_child(n1)
+				for i in range(sp_list.size()):
+					var t: Dictionary = sp_list[i]
+					var s: float = float(t["scale"])
+					var age_t: float = float(t["age_tint"])
+					var local_pos := Vector3(float(t["x"]) - center.x, float(t["y"]) - center.y, float(t["z"]) - center.z)
+					var basis := Basis(Vector3.UP, float(t["rot_y"])).scaled(Vector3(s, s, s))
+					var xform := Transform3D(basis, local_pos)
+					var tint := Color(0.90, 0.92, 0.88).lerp(Color(1.06, 0.98, 0.86), age_t)
+					mm0.set_instance_transform(i, xform)
+					mm0.set_instance_color(i, tint)
+					mm1.set_instance_transform(i, xform)
+					mm1.set_instance_color(i, tint)
 
-			_tree_chunks_data.append({"center": center, "lod0": n0, "lod1": n1})
+				var n0 := MultiMeshInstance3D.new()
+				n0.multimesh = mm0
+				n0.position = center
+				n0.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				add_child(n0)
+				lod0_nodes.append(n0)
 
-		# Rocks in this chunk (shadows disabled for mobile fill-rate savings)
+				var n1 := MultiMeshInstance3D.new()
+				n1.multimesh = mm1
+				n1.position = center
+				n1.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				n1.visible = false
+				add_child(n1)
+				lod1_nodes.append(n1)
+
+				chunk_tree_count += sp_list.size()
+
+			_tree_chunks_data.append({
+				"center": center,
+				"lod0_nodes": lod0_nodes,
+				"lod1_nodes": lod1_nodes,
+				"count": chunk_tree_count
+			})
+
+		# Instanced CC0 boulders in this chunk (shadows disabled for mobile fill-rate savings)
 		var r_list: Array = _layout.rock_chunks[idx]
-		if not r_list.is_empty():
+		if not r_list.is_empty() and rock_lod0_mesh != null:
 			var rm0 := MultiMesh.new()
 			rm0.transform_format = MultiMesh.TRANSFORM_3D
 			rm0.use_colors = true
@@ -260,7 +379,7 @@ func _build_chunked_environment() -> void:
 				var basis := Basis(Vector3.UP, float(r["rot_y"])).scaled(Vector3(float(r["sx"]), float(r["sy"]), float(r["sz"])))
 				var xform := Transform3D(basis, local_pos)
 				var sh: float = float(r["shade"])
-				var tint := Color(sh, sh * 0.99, sh * 0.97)
+				var tint := Color(sh, sh * 0.99, sh * 0.96)
 				rm0.set_instance_transform(i, xform)
 				rm0.set_instance_color(i, tint)
 				rm1.set_instance_transform(i, xform)
@@ -268,14 +387,14 @@ func _build_chunked_environment() -> void:
 
 			var rn0 := MultiMeshInstance3D.new()
 			rn0.multimesh = rm0
-			rn0.material_override = _shared_mat
+			rn0.material_override = rock_lod0_mat
 			rn0.position = center
 			rn0.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(rn0)
 
 			var rn1 := MultiMeshInstance3D.new()
 			rn1.multimesh = rm1
-			rn1.material_override = _shared_mat
+			rn1.material_override = rock_lod1_mat
 			rn1.position = center
 			rn1.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			rn1.visible = false
@@ -283,8 +402,31 @@ func _build_chunked_environment() -> void:
 
 			_rock_chunks_data.append({"center": center, "lod0": rn0, "lod1": rn1})
 
+func _build_grass_tufts() -> void:
+	if _layout.grass_tufts.is_empty():
+		return
+	var gmm := MultiMesh.new()
+	gmm.transform_format = MultiMesh.TRANSFORM_3D
+	gmm.use_colors = true
+	gmm.mesh = MeshFactory.build_grass_tuft_mesh()
+	gmm.instance_count = _layout.grass_tufts.size()
+	for i in range(_layout.grass_tufts.size()):
+		var g: Dictionary = _layout.grass_tufts[i]
+		var sx: float = float(g["sx"])
+		var sy: float = float(g["sy"])
+		var basis := Basis(Vector3.UP, float(g["rot_y"])).scaled(Vector3(sx, sy, sx))
+		gmm.set_instance_transform(i, Transform3D(basis, Vector3(float(g["x"]), float(g["y"]), float(g["z"]))))
+		var tint := Color(0.84, 0.84, 0.78).lerp(Color(1.02, 0.96, 0.84), float(g["tint"]))
+		gmm.set_instance_color(i, tint)
+
+	_grass_mm_node = MultiMeshInstance3D.new()
+	_grass_mm_node.name = "GrassTuftsMultiMesh"
+	_grass_mm_node.multimesh = gmm
+	_grass_mm_node.material_override = MeshFactory.make_foliage_material("foliage_grass.png", 0.40)
+	_grass_mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_grass_mm_node)
+
 func _build_pickups() -> void:
-	## All 50 survival pickups rendered in ONE MultiMeshInstance3D draw call (0 shadow passes).
 	_pickup_mm = MultiMesh.new()
 	_pickup_mm.transform_format = MultiMesh.TRANSFORM_3D
 	_pickup_mm.use_colors = true
@@ -305,7 +447,6 @@ func _build_pickups() -> void:
 	p_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(p_node)
 
-	# Single lightweight marker diamond snapped over nearest interactable
 	_beacon = MeshInstance3D.new()
 	var bmesh := PrismMesh.new()
 	bmesh.size = Vector3(0.32, 0.36, 0.32)
@@ -318,23 +459,32 @@ func _build_pickups() -> void:
 
 func _build_campfire() -> void:
 	var cf_y: float = WorldLayout.sample_height(WorldLayout.CAMPFIRE_POS.x, WorldLayout.CAMPFIRE_POS.y)
-	var cf_node := MeshInstance3D.new()
-	cf_node.name = "Campfire"
-	cf_node.mesh = MeshFactory.build_campfire_mesh()
-	cf_node.material_override = _shared_mat
-	cf_node.position = Vector3(WorldLayout.CAMPFIRE_POS.x, cf_y, WorldLayout.CAMPFIRE_POS.y)
-	cf_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(cf_node)
+	var pit_scene := _load_glb_scene("stone_fire_pit")
+	if pit_scene != null:
+		var pit := pit_scene.instantiate() as Node3D
+		pit.name = "Campfire"
+		# Raw stone_fire_pit.glb minY is -0.186 m; raise slightly so stones seat naturally in dirt
+		pit.position = Vector3(WorldLayout.CAMPFIRE_POS.x, cf_y + 0.14, WorldLayout.CAMPFIRE_POS.y)
+		_set_shadow_recursive(pit, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+		add_child(pit)
+	else:
+		var cf_node := MeshInstance3D.new()
+		cf_node.name = "Campfire"
+		cf_node.mesh = MeshFactory.build_campfire_mesh()
+		cf_node.material_override = _shared_mat
+		cf_node.position = Vector3(WorldLayout.CAMPFIRE_POS.x, cf_y, WorldLayout.CAMPFIRE_POS.y)
+		cf_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(cf_node)
 
 	_campfire_flame = MeshInstance3D.new()
 	var fmesh := CylinderMesh.new()
 	fmesh.top_radius = 0.0
-	fmesh.bottom_radius = 0.26
-	fmesh.height = 0.65
-	fmesh.radial_segments = 5
+	fmesh.bottom_radius = 0.24
+	fmesh.height = 0.62
+	fmesh.radial_segments = 6
 	_campfire_flame.mesh = fmesh
 	_campfire_flame.material_override = MeshFactory.make_unshaded_color_material(Color(1.0, 0.56, 0.16))
-	_campfire_flame.position = Vector3(WorldLayout.CAMPFIRE_POS.x, cf_y + 0.42, WorldLayout.CAMPFIRE_POS.y)
+	_campfire_flame.position = Vector3(WorldLayout.CAMPFIRE_POS.x, cf_y + 0.44, WorldLayout.CAMPFIRE_POS.y)
 	_campfire_flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_campfire_flame.visible = false
 	add_child(_campfire_flame)
@@ -351,9 +501,10 @@ func _build_campfire() -> void:
 func _build_player() -> void:
 	_player = Node3D.new()
 	_player.name = "Player"
-	var start_x: float = 0.0
-	var start_z: float = 11.2
+	var start_x: float = WorldLayout.SPAWN_POS.x
+	var start_z: float = WorldLayout.SPAWN_POS.y
 	_player.position = Vector3(start_x, WorldLayout.sample_height(start_x, start_z), start_z)
+	_player.rotation.y = _yaw
 	add_child(_player)
 
 	_player_char = PlayerCharacter.new()
@@ -364,11 +515,10 @@ func _build_camera() -> void:
 	_camera = Camera3D.new()
 	_camera.fov = BASE_FOV
 	_camera.near = 0.16
-	_camera.far = 165.0
+	_camera.far = 480.0
 	add_child(_camera)
 	_player_char.attach_fp_arms_to_camera(_camera)
-	# Frame initial hero shot looking at survivor's face, hair, clothing & backpack mood
-	var focus := _player.position + Vector3(0.0, 1.30, 0.0)
+	var focus := _player.position + Vector3(0.0, 1.32, 0.0)
 	var offset := Vector3(
 		sin(INTRO_START_YAW) * cos(INTRO_START_PITCH) * INTRO_START_DIST,
 		sin(INTRO_START_PITCH) * INTRO_START_DIST,
@@ -428,7 +578,7 @@ func _toggle_camera_mode() -> void:
 		_pitch = clampf(-_pitch * 0.4, deg_to_rad(-25.0), deg_to_rad(25.0))
 		_hud.show_toast("First-Person View")
 	else:
-		_pitch = deg_to_rad(14.0)
+		_pitch = deg_to_rad(13.0)
 		_hud.show_toast("Third-Person View")
 	_hud.set_camera_mode(_is_first_person)
 
@@ -448,7 +598,9 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 
 	_camera.far = float(p["cam_far"])
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC if bool(p["filmic"]) else Environment.TONE_MAPPER_LINEAR
-	_env.fog_density = 0.0085 if idx == 0 else (0.0072 if idx == 1 else 0.0058)
+	_env.fog_density = 0.0052 if idx == 0 else (0.0042 if idx == 1 else 0.0036)
+	if _grass_mm_node != null:
+		_grass_mm_node.visible = bool(p["grass_on"])
 
 	_hud.set_quality_label(str(p["name"]))
 	_update_chunk_lods()
@@ -474,25 +626,33 @@ func _update_chunk_lods() -> void:
 	for c in _tree_chunks_data:
 		var center: Vector3 = c["center"]
 		var d2: float = cam_xz.distance_squared_to(Vector2(center.x, center.z))
-		var n0: MultiMeshInstance3D = c["lod0"]
-		var n1: MultiMeshInstance3D = c["lod1"]
+		var lod0_nodes: Array = c["lod0_nodes"]
+		var lod1_nodes: Array = c["lod1_nodes"]
+		var t_count: int = int(c["count"])
 		if d2 <= lod0_d2:
-			n0.visible = true
-			n1.visible = false
 			var cast_sh: bool = shadows_on and d2 <= sh_d2
-			n0.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var sh_mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for n0 in lod0_nodes:
+				(n0 as MultiMeshInstance3D).visible = true
+				(n0 as MultiMeshInstance3D).cast_shadow = sh_mode
+			for n1 in lod1_nodes:
+				(n1 as MultiMeshInstance3D).visible = false
 			_lod0_tree_chunks += 1
-			_lod_visible_trees += n0.multimesh.instance_count
+			_lod_visible_trees += t_count
 			if cast_sh:
 				_shadow_tree_chunks += 1
 		elif d2 <= lod1_d2:
-			n0.visible = false
-			n1.visible = true
+			for n0 in lod0_nodes:
+				(n0 as MultiMeshInstance3D).visible = false
+			for n1 in lod1_nodes:
+				(n1 as MultiMeshInstance3D).visible = true
 			_lod1_tree_chunks += 1
-			_lod_visible_trees += n1.multimesh.instance_count
+			_lod_visible_trees += t_count
 		else:
-			n0.visible = false
-			n1.visible = false
+			for n0 in lod0_nodes:
+				(n0 as MultiMeshInstance3D).visible = false
+			for n1 in lod1_nodes:
+				(n1 as MultiMeshInstance3D).visible = false
 
 	for c in _rock_chunks_data:
 		var center: Vector3 = c["center"]
@@ -571,7 +731,6 @@ func _try_interact() -> void:
 	if idx >= 0:
 		var t: Dictionary = _layout.targets[idx]
 		t["collected"] = true
-		# Hide collected instance inside MultiMesh in O(1) — zero node churn
 		_pickup_mm.set_instance_transform(idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -20.0, 0.0)))
 		var msg: String = _survival.collect_pickup(int(t["type"]))
 		_player_char.trigger_interact_gesture()
@@ -589,20 +748,28 @@ func _try_interact() -> void:
 func _apply_day_night(progress: float) -> void:
 	var angle: float = progress * TAU - PI * 0.5
 	var elev: float = sin(angle)
-	var dir := Vector3(cos(angle) * 0.72, maxf(elev, 0.10), -0.45).normalized()
+	var dir := Vector3(cos(angle) * 0.72, maxf(elev, 0.10), -0.48).normalized()
 	_sun.transform = Transform3D.IDENTITY.looking_at(-dir, Vector3.UP)
 
 	var day_f: float = clampf((elev + 0.18) / 0.88, 0.0, 1.0)
-	var night_sky := Color(0.05, 0.07, 0.11)
-	var dusk_sky := Color(0.46, 0.31, 0.24)
-	var day_sky := Color(0.42, 0.49, 0.55)
-	var sky: Color = night_sky.lerp(dusk_sky, clampf(day_f * 2.0, 0.0, 1.0)).lerp(day_sky, clampf((day_f - 0.35) * 1.6, 0.0, 1.0))
+	var twilight_w: float = clampf(1.0 - absf(day_f - 0.36) / 0.34, 0.0, 1.0)
 
-	_env.background_color = sky
-	_env.fog_light_color = sky
-	_env.ambient_light_energy = lerpf(0.28, 0.76, day_f)
-	_sun.light_energy = lerpf(0.30, 1.55, day_f)
-	_sun.light_color = Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.94, 0.85), day_f)
+	# Grounded post-apocalyptic natural sky gradient (no saturated cyan/neon cartoon tones)
+	var sky_top: Color = Color(0.03, 0.05, 0.09).lerp(Color(0.24, 0.35, 0.49), day_f).lerp(Color(0.26, 0.25, 0.33), twilight_w * 0.55)
+	var sky_hor: Color = Color(0.07, 0.09, 0.14).lerp(Color(0.56, 0.61, 0.65), day_f).lerp(Color(0.68, 0.45, 0.30), twilight_w * 0.78)
+	var gnd_hor: Color = sky_hor.darkened(0.22)
+	var gnd_bot: Color = Color(0.05, 0.06, 0.07).lerp(Color(0.21, 0.22, 0.19), day_f)
+
+	_sky_mat.sky_top_color = sky_top
+	_sky_mat.sky_horizon_color = sky_hor
+	_sky_mat.ground_horizon_color = gnd_hor
+	_sky_mat.ground_bottom_color = gnd_bot
+
+	_env.fog_light_color = sky_hor
+	_env.ambient_light_color = Color(0.32, 0.40, 0.52).lerp(Color(0.64, 0.68, 0.72), day_f)
+	_env.ambient_light_energy = lerpf(0.28, 0.74, day_f)
+	_sun.light_energy = lerpf(0.28, 1.62, day_f)
+	_sun.light_color = Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.84, 0.64), twilight_w * 0.65).lerp(Color(1.0, 0.95, 0.86), clampf(day_f * 1.15 - 0.15, 0.0, 1.0))
 	_player_char.set_day_factor(day_f)
 
 	var total_minutes: int = int(progress * 1440.0) % 1440
@@ -629,11 +796,18 @@ func _build_scene_config() -> Dictionary:
 	return {
 		"seed": WorldLayout.WORLD_SEED,
 		"ground_m": WorldLayout.GROUND_SIZE,
+		"active_sector": [WorldLayout.ACTIVE_SECTOR.x, WorldLayout.ACTIVE_SECTOR.y],
+		"target_world_m": WorldLayout.TARGET_WORLD_SIZE,
+		"target_sector_size_m": WorldLayout.TARGET_SECTOR_SIZE,
+		"target_sector_grid": WorldLayout.TARGET_SECTOR_GRID,
 		"trees_total": WorldLayout.TREE_COUNT,
 		"rocks_total": WorldLayout.ROCK_COUNT,
+		"hero_props_count": _layout.hero_props.size(),
+		"grass_tufts_count": _layout.grass_tufts.size(),
 		"pickups_total": WorldLayout.TARGET_COUNT,
 		"pickups_collected": _survival.total_collected,
 		"chunk_grid": "%dx%d" % [WorldLayout.CHUNK_GRID, WorldLayout.CHUNK_GRID],
+		"sky_mode": "procedural_incremental_rad32",
 		"preset": str(p["name"]),
 		"scaling_3d_scale": sc,
 		"viewport_px": [int(vp_size.x), int(vp_size.y)],
@@ -731,7 +905,6 @@ func _process(raw_delta: float) -> void:
 	if _is_first_person:
 		_player.rotation.y = _yaw
 
-	# Gravity & terrain height follow
 	var ground_y: float = WorldLayout.sample_height(_player.position.x, _player.position.z)
 	if not _grounded or _vel_y > 0.0:
 		var was_airborne: bool = not _grounded
@@ -746,18 +919,15 @@ func _process(raw_delta: float) -> void:
 	else:
 		_player.position.y = ground_y
 
-	# Drive rigged character animation state machine from actual ground movement (prevents foot sliding)
 	var move_dx: float = _player.position.x - prev_x
 	var move_dz: float = _player.position.z - prev_z
 	var actual_horiz_speed: float = sqrt(move_dx * move_dx + move_dz * move_dz) / maxf(delta, 0.001)
 	_last_horiz_speed = actual_horiz_speed
 	_player_char.update_animation(delta, actual_horiz_speed, _grounded, can_sprint, _player.rotation.y)
 
-	# Smooth sprint FOV response
 	var target_fov: float = SPRINT_FOV if (can_sprint and actual_horiz_speed > 2.4) else BASE_FOV
 	_camera.fov = lerpf(_camera.fov, target_fov, minf(1.0, delta * 7.5))
 
-	# Update camera (Intro Showcase, First-Person, or Third-Person)
 	if _is_first_person:
 		var bob: float = sin(_head_bob_t) * 0.042 if (is_moving and _grounded) else 0.0
 		_camera.position = _player.position + Vector3(0.0, 1.64 + bob, 0.0)
@@ -769,7 +939,7 @@ func _process(raw_delta: float) -> void:
 		var cur_yaw: float = lerpf(INTRO_START_YAW, _yaw, ease_t)
 		var cur_pitch: float = lerpf(INTRO_START_PITCH, _pitch, ease_t)
 		var cur_dist: float = lerpf(INTRO_START_DIST, _cam_dist, ease_t)
-		var focus := _player.position + Vector3(0.0, lerpf(1.30, 1.38, ease_t), 0.0)
+		var focus := _player.position + Vector3(0.0, lerpf(1.32, 1.40, ease_t), 0.0)
 		var cam_offset := Vector3(
 			sin(cur_yaw) * cos(cur_pitch) * cur_dist,
 			sin(cur_pitch) * cur_dist,
@@ -780,9 +950,8 @@ func _process(raw_delta: float) -> void:
 		if t >= 1.0:
 			_intro_active = false
 	else:
-		# Gentle velocity look-ahead keeps survivor well-framed during brisk movement
 		var look_ahead := wish_dir * (0.38 if can_sprint else (0.18 if is_moving else 0.0))
-		var focus := _player.position + Vector3(0.0, 1.38, 0.0) + look_ahead
+		var focus := _player.position + Vector3(0.0, 1.40, 0.0) + look_ahead
 		var cam_offset := Vector3(
 			sin(_yaw) * cos(_pitch) * _cam_dist,
 			sin(_pitch) * _cam_dist,
@@ -792,14 +961,12 @@ func _process(raw_delta: float) -> void:
 		_camera.position = _camera.position.lerp(target_pos, minf(1.0, delta * 12.0))
 		_camera.look_at(focus, Vector3.UP)
 
-	# Campfire visual flicker (only when lit)
 	var t_now: float = float(Time.get_ticks_msec()) * 0.001
 	if _survival.campfire_lit:
 		var f: float = 0.90 + sin(t_now * 11.0) * 0.12
 		_campfire_flame.scale = Vector3(1.0, f, 1.0)
 		_campfire_light.light_energy = 2.2 + sin(t_now * 9.0) * 0.35
 
-	# Single floating highlight beacon above nearest interactable
 	var nearest_idx: int = _find_nearest_pickup()
 	if nearest_idx >= 0:
 		var td: Dictionary = _layout.targets[nearest_idx]
@@ -816,7 +983,6 @@ func _process(raw_delta: float) -> void:
 		_beacon.visible = false
 		_hud.set_prompt("Warming by campfire" if _survival.is_near_fire else "", false)
 
-	# Low-frequency updates (4 Hz): chunk LODs, survival bars, telemetry HUD
 	_slow_tick_timer += raw_delta
 	if _slow_tick_timer >= 0.25:
 		_slow_tick_timer = 0.0

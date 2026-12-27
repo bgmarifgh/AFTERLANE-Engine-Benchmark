@@ -199,5 +199,33 @@ Strictly local single-session prototype (no multiplayer, auth, backend, or fake 
 
 > **Verification Status:** Verified statically (`0` script errors, `132` unit quaternions, `0.00 cm` foot drift, all wrist/palm/elbow clearances positive). **v0.4.1 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
 
+---
 
+## 10. v0.5.0-e1 — Environment Phase E1 (World Foundation & First Playable Landscape)
 
+### Scope & Target World Architecture
+- Final world target documented as metadata constants inside `world_layout.gd`: **`2,000 m × 2,000 m`** playable boundary inside an **`8 × 8` grid of `256 m` sectors** (`2,048 m` total grid).
+- E1 implements **active sector `(0, 0)` only** (`256 m × 256 m`). No 64-sector prebuild or fake streaming is present.
+
+### Landscape, Shader & Material Configuration
+- **Terrain (`world_layout.gd` + `mesh_factory.gd`):** `72 × 72` subdivided heightfield (`10,368` tris) with cleared shelter/campfire pad, banked curving rural asphalt road, southern drainage hollow, north wooded ridge, and perimeter foothills blending into an unshadowed low-poly horizon ridge skirt (`124–445 m`, `640` tris).
+- **Terrain Splat Shader (`godot/shaders/terrain_e1.gdshader`):** GL Compatibility / ES 3.0 spatial shader using **`7` fragment texture samplers** (`grass_albedo`, `forest_albedo`, `dirt_albedo`, `road_albedo` [`asphalt_02`], `rock_albedo`, `grass_normal`, `road_normal`), vertex-color weights (`R=road`, `G=dirt`, `B=forest`, `A=rock_slope`), arithmetic macro anti-tiling breakup, faded dashed rural center stripe, `DIFFUSE_LAMBERT`, `SPECULAR_DISABLED`.
+- **Weathered Roadside Shelter:** 3-surface PBR `ArrayMesh` (weathered concrete walls/buttresses, timber framing/posts/workbench/boarded window slats, sloped rusted corrugated roof overhang) = **3 draw calls** with exact `10 m × 8 m` wall AABBs preserved.
+- **Mixed-Species Forest & Ground Cover:** `500` trees split deterministically (`45%` spruce/fir, `35%` Scots pine, `20%` muted broadleaf) built with curved bark trunks + real photographed Poly Haven alpha-scissor foliage cutout cards (`foliage_spruce.png`, `foliage_pine.png`, `foliage_broadleaf.png`) instanced per chunk/species via `MultiMeshInstance3D` (LOD0/LOD1 + shadow chunking). `240` clearing grass tufts (`foliage_grass.png`) batched in a single `MultiMeshInstance3D` (`0` shadows, disabled on `Low` preset).
+- **Sky & Atmosphere:** `ProceduralSkyMaterial` + `Sky` (`RADIANCE_SIZE_32`, `PROCESS_MODE_INCREMENTAL`) with exponential atmospheric fog synced across `Night` / `Dawn` / `Day` / `Dusk` inside the existing `120 s` day/night cycle. Zero volumetric fog, zero SSR/SSAO/SDFGI.
+
+### Asset Payload Summary (All Poly Haven CC0 1.0)
+- **7 `.glb` props:** **`1,039.0 KB` (`1.01 MB`)** total (`barrel_02`, `boulder_01` + `lod1`, `dead_tree_trunk`, `stone_fire_pit`, `tree_stump_01`, `wooden_crate_02`). See `godot/assets/environment/ATTRIBUTION.md`.
+- **19 textures (`15` 512×512 JPG + `4` RGBA cutout PNG):** **`2.77 MiB`** (`2,906,794` bytes) total on disk (imported/compressed to ETC2/ASTC on Android export).
+- **Unchanged character:** `survivor.glb` (`2,558,268` bytes) + v0.4.1 21-state idle system preserved verbatim.
+
+### Known Limitations & Pending Device Tests
+- Godot `4.4.1` is **not installed locally**, so **no local engine render, screenshot, or APK export** was performed.
+- **E1 FPS / VRAM / draw-call impact on Adreno 612 (Redmi Note 7 Pro) has NOT been measured yet.** Key items to verify on device:
+  1. Alpha-scissor overdraw cost of mixed-species foliage cards (`foliage_*.png`) in dense forest views on `Bal` vs `Low`.
+  2. Terrain splat shader (`7` samplers) fragment throughput at `80%` 3D scale.
+  3. `boulder_01.glb` visual smoothness (voxel-clustered from `66k → 760` tris; `94.1%` outward winding).
+  4. `ProceduralSkyMaterial` incremental cubemap cost during active `Sky:ON` day/night cycling.
+  5. Total APK size and load time with `survivor.glb` + `1.01 MB` props + `2.77 MiB` textures.
+
+> **Verification Status:** Static checks passed (`0` errors across all 10 GDScript files, `terrain_e1.gdshader`, 7 GLBs, 19 textures, `project.godot`, `export_presets.cfg`, and `godot-build.yml`). **v0.5.0-e1 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
