@@ -1,16 +1,20 @@
 extends Node3D
 
 const CYCLE_DURATION: float = 120.0
-const WALK_SPEED: float = 2.6
-const JOG_SPEED: float = 4.8
-const SPRINT_SPEED: float = 6.8
+# Calibrated to Grab3D Hiker FK stride analysis (walk=1.52 m/s, run=2.75 m/s @ 1.0x)
+const WALK_SPEED: float = 2.05
+const JOG_SPEED: float = 3.85
+const SPRINT_SPEED: float = 5.25
 const GRAVITY: float = 20.0
 const JUMP_VELOCITY: float = 7.4
 
-const INTRO_DURATION: float = 3.2
-const INTRO_START_YAW: float = PI - 0.58
-const INTRO_START_PITCH: float = 0.16 # ~9.2 deg hero angle
-const INTRO_START_DIST: float = 3.6
+const BASE_FOV: float = 64.0
+const SPRINT_FOV: float = 68.0
+
+const INTRO_DURATION: float = 2.6
+const INTRO_START_YAW: float = PI - 0.56
+const INTRO_START_PITCH: float = 0.14 # ~8 deg hero framing of face, jacket & backpack
+const INTRO_START_DIST: float = 3.25
 
 const QUALITY_PRESETS: Array[Dictionary] = [
 	{
@@ -73,7 +77,6 @@ var _sun: DirectionalLight3D
 var _camera: Camera3D
 var _player: Node3D
 var _player_char: PlayerCharacter
-var _char_fill_light: OmniLight3D
 
 var _tree_chunks_data: Array[Dictionary] = []
 var _rock_chunks_data: Array[Dictionary] = []
@@ -86,12 +89,13 @@ var _campfire_light: OmniLight3D
 var _quality_idx: int = 1 # Default: Balanced
 var _is_first_person: bool = false
 var _yaw: float = 0.0
-var _pitch: float = deg_to_rad(14.0)
-var _cam_dist: float = 7.8
+var _pitch: float = deg_to_rad(13.0)
+var _cam_dist: float = 6.2
 var _cam_mouse_drag: bool = false
 var _head_bob_t: float = 0.0
 var _intro_active: bool = true
 var _intro_timer: float = 0.0
+var _last_horiz_speed: float = 0.0
 
 var _vel_y: float = 0.0
 var _grounded: bool = true
@@ -356,25 +360,15 @@ func _build_player() -> void:
 	_player_char.name = "Survivor"
 	_player.add_child(_player_char)
 
-	# Subtle unshadowed front-right fill light for clear face/clothing separation (disabled on Low preset)
-	_char_fill_light = OmniLight3D.new()
-	_char_fill_light.light_color = Color(0.86, 0.90, 0.96)
-	_char_fill_light.light_energy = 0.30
-	_char_fill_light.omni_range = 3.8
-	_char_fill_light.omni_attenuation = 1.6
-	_char_fill_light.shadow_enabled = false
-	_char_fill_light.position = Vector3(0.55, 1.85, -1.25)
-	_player.add_child(_char_fill_light)
-
 func _build_camera() -> void:
 	_camera = Camera3D.new()
-	_camera.fov = 64.0
+	_camera.fov = BASE_FOV
 	_camera.near = 0.16
 	_camera.far = 165.0
 	add_child(_camera)
 	_player_char.attach_fp_arms_to_camera(_camera)
-	# Frame initial hero shot looking at survivor's face, hair, clothing & shelter mood
-	var focus := _player.position + Vector3(0.0, 1.28, 0.0)
+	# Frame initial hero shot looking at survivor's face, hair, clothing & backpack mood
+	var focus := _player.position + Vector3(0.0, 1.30, 0.0)
 	var offset := Vector3(
 		sin(INTRO_START_YAW) * cos(INTRO_START_PITCH) * INTRO_START_DIST,
 		sin(INTRO_START_PITCH) * INTRO_START_DIST,
@@ -397,7 +391,7 @@ func _build_hud() -> void:
 		_quality_idx = (_quality_idx + 1) % QUALITY_PRESETS.size()
 		_apply_quality_preset(_quality_idx, true)
 	)
-	_hud.zoom_delta.connect(func(d: float): _cam_dist = clampf(_cam_dist + d, 3.6, 14.0))
+	_hud.zoom_delta.connect(func(d: float): _cam_dist = clampf(_cam_dist + d, 2.8, 13.0))
 	_hud.camera_drag.connect(_rotate_camera)
 	_hud.start_benchmark_pressed.connect(_start_benchmark)
 	_hud.export_json_pressed.connect(_export_json)
@@ -455,8 +449,6 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 	_camera.far = float(p["cam_far"])
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC if bool(p["filmic"]) else Environment.TONE_MAPPER_LINEAR
 	_env.fog_density = 0.0085 if idx == 0 else (0.0072 if idx == 1 else 0.0058)
-	if _char_fill_light != null:
-		_char_fill_light.visible = (idx > 0)
 
 	_hud.set_quality_label(str(p["name"]))
 	_update_chunk_lods()
@@ -523,9 +515,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			_cam_mouse_drag = mb.pressed
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed and not _is_first_person:
-			_cam_dist = clampf(_cam_dist - 1.0, 3.6, 14.0)
+			_cam_dist = clampf(_cam_dist - 0.9, 2.8, 13.0)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed and not _is_first_person:
-			_cam_dist = clampf(_cam_dist + 1.0, 3.6, 14.0)
+			_cam_dist = clampf(_cam_dist + 0.9, 2.8, 13.0)
 	elif event is InputEventMouseMotion and _cam_mouse_drag:
 		var mm := event as InputEventMouseMotion
 		_rotate_camera(mm.relative)
@@ -608,12 +600,10 @@ func _apply_day_night(progress: float) -> void:
 
 	_env.background_color = sky
 	_env.fog_light_color = sky
-	_env.ambient_light_energy = lerpf(0.26, 0.72, day_f)
-	_sun.light_energy = lerpf(0.28, 1.50, day_f)
+	_env.ambient_light_energy = lerpf(0.28, 0.76, day_f)
+	_sun.light_energy = lerpf(0.30, 1.55, day_f)
 	_sun.light_color = Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.94, 0.85), day_f)
-	if _char_fill_light != null:
-		_char_fill_light.light_color = Color(0.48, 0.58, 0.78).lerp(Color(0.96, 0.92, 0.86), day_f)
-		_char_fill_light.light_energy = lerpf(0.16, 0.34, day_f)
+	_player_char.set_day_factor(day_f)
 
 	var total_minutes: int = int(progress * 1440.0) % 1440
 	var hh: int = total_minutes / 60
@@ -652,7 +642,12 @@ func _build_scene_config() -> Dictionary:
 		"shadow_atlas_px": int(p["shadow_size"]),
 		"shadow_max_dist_m": float(p["shadow_dist"]),
 		"camera_mode": "first_person" if _is_first_person else "third_person",
-		"character": "survivor_rigged_cc0_15k",
+		"camera_dist_m": _cam_dist,
+		"camera_yaw_deg": rad_to_deg(_yaw),
+		"player_pos": [_player.position.x, _player.position.y, _player.position.z],
+		"dist_to_shelter_m": Vector2(_player.position.x, _player.position.z).length(),
+		"character": _player_char.get_stats(),
+		"char_fill_omnilight_enabled": false,
 		"cycle_duration_sec": CYCLE_DURATION,
 		"day_progress": _day_progress,
 		"lod0_tree_chunks": _lod0_tree_chunks,
@@ -672,7 +667,9 @@ func _process(raw_delta: float) -> void:
 	var frame_ms: float = raw_delta * 1000.0
 	var delta: float = minf(raw_delta, 0.1)
 
-	var bench_evt: String = _telemetry.record_frame(frame_ms, raw_delta)
+	var objs_now: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
+	var draws_now: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+	var bench_evt: String = _telemetry.record_frame(frame_ms, raw_delta, _last_horiz_speed > 0.25, objs_now, draws_now)
 	if bench_evt == "recording_started":
 		_hud.show_toast("Recording 5m benchmark now...", 3.0)
 	elif bench_evt == "recording_done":
@@ -709,24 +706,25 @@ func _process(raw_delta: float) -> void:
 		_intro_active = false
 	var want_sprint: bool = _hud.sprint_active or Input.is_key_pressed(KEY_SHIFT)
 	var can_sprint: bool = _survival.update(delta, is_moving, want_sprint, Vector2(_player.position.x, _player.position.z))
-	var speed: float = SPRINT_SPEED if can_sprint else lerpf(1.4, JOG_SPEED, move_mag)
+	var speed: float = SPRINT_SPEED if can_sprint else lerpf(1.25, JOG_SPEED, move_mag)
 	var prev_x: float = _player.position.x
 	var prev_z: float = _player.position.z
+	var wish_dir: Vector3 = Vector3.ZERO
 
 	if is_moving:
 		var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 		var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
-		var wish: Vector3 = (right * move.x - fwd * move.y).normalized()
+		wish_dir = (right * move.x - fwd * move.y).normalized()
 		var next_xz: Vector2 = _layout.resolve_player_collision(Vector2(
-			_player.position.x + wish.x * speed * delta,
-			_player.position.z + wish.z * speed * delta
+			_player.position.x + wish_dir.x * speed * delta,
+			_player.position.z + wish_dir.z * speed * delta
 		))
 		_player.position.x = next_xz.x
 		_player.position.z = next_xz.y
 		if not _is_first_person:
-			var target_yaw: float = atan2(-wish.x, -wish.z)
-			_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, minf(1.0, delta * 12.0))
-		_head_bob_t += delta * (12.0 if can_sprint else (8.2 if speed > WALK_SPEED else 5.8))
+			var target_yaw: float = atan2(-wish_dir.x, -wish_dir.z)
+			_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, minf(1.0, delta * 11.0))
+		_head_bob_t += delta * (12.0 if can_sprint else (8.4 if speed > WALK_SPEED else 5.8))
 	else:
 		_head_bob_t = 0.0
 
@@ -748,11 +746,16 @@ func _process(raw_delta: float) -> void:
 	else:
 		_player.position.y = ground_y
 
-	# Drive rigged character animations from actual ground movement (prevents foot sliding)
+	# Drive rigged character animation state machine from actual ground movement (prevents foot sliding)
 	var move_dx: float = _player.position.x - prev_x
 	var move_dz: float = _player.position.z - prev_z
 	var actual_horiz_speed: float = sqrt(move_dx * move_dx + move_dz * move_dz) / maxf(delta, 0.001)
+	_last_horiz_speed = actual_horiz_speed
 	_player_char.update_animation(delta, actual_horiz_speed, _grounded, can_sprint, _player.rotation.y)
+
+	# Smooth sprint FOV response
+	var target_fov: float = SPRINT_FOV if (can_sprint and actual_horiz_speed > 2.4) else BASE_FOV
+	_camera.fov = lerpf(_camera.fov, target_fov, minf(1.0, delta * 7.5))
 
 	# Update camera (Intro Showcase, First-Person, or Third-Person)
 	if _is_first_person:
@@ -766,7 +769,7 @@ func _process(raw_delta: float) -> void:
 		var cur_yaw: float = lerpf(INTRO_START_YAW, _yaw, ease_t)
 		var cur_pitch: float = lerpf(INTRO_START_PITCH, _pitch, ease_t)
 		var cur_dist: float = lerpf(INTRO_START_DIST, _cam_dist, ease_t)
-		var focus := _player.position + Vector3(0.0, lerpf(1.28, 1.48, ease_t), 0.0)
+		var focus := _player.position + Vector3(0.0, lerpf(1.30, 1.38, ease_t), 0.0)
 		var cam_offset := Vector3(
 			sin(cur_yaw) * cos(cur_pitch) * cur_dist,
 			sin(cur_pitch) * cur_dist,
@@ -777,14 +780,16 @@ func _process(raw_delta: float) -> void:
 		if t >= 1.0:
 			_intro_active = false
 	else:
-		var focus := _player.position + Vector3(0.0, 1.48, 0.0)
+		# Gentle velocity look-ahead keeps survivor well-framed during brisk movement
+		var look_ahead := wish_dir * (0.38 if can_sprint else (0.18 if is_moving else 0.0))
+		var focus := _player.position + Vector3(0.0, 1.38, 0.0) + look_ahead
 		var cam_offset := Vector3(
 			sin(_yaw) * cos(_pitch) * _cam_dist,
 			sin(_pitch) * _cam_dist,
 			cos(_yaw) * cos(_pitch) * _cam_dist
 		)
 		var target_pos: Vector3 = _layout.clamp_camera_pos(focus, focus + cam_offset)
-		_camera.position = _camera.position.lerp(target_pos, minf(1.0, delta * 14.0))
+		_camera.position = _camera.position.lerp(target_pos, minf(1.0, delta * 12.0))
 		_camera.look_at(focus, Vector3.UP)
 
 	# Campfire visual flicker (only when lit)
@@ -821,18 +826,21 @@ func _process(raw_delta: float) -> void:
 			_hud.set_bench_label(_telemetry.phase_button_label())
 
 		var stats: Dictionary = _telemetry.compute_live_stats()
+		var im: Dictionary = _telemetry.get_idle_move_summary()
 		var p: Dictionary = QUALITY_PRESETS[_quality_idx]
 		var draws: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		var objs: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
 		var prims: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		var mem_mib: float = Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
-		var peak_mib: float = Performance.get_monitor(Performance.MEMORY_STATIC_MAX) / 1048576.0
+		var vram_mib: float = Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
 		var sh_txt: String = ("%dpx" % int(p["shadow_size"])) if bool(p["shadows"]) else "OFF"
-		var text: String = "FPS: %.1f (1%% low: %.1f) · %.1f ms\nP50/P95/P99: %.1f / %.1f / %.1f ms\nMem: %.1f MiB (peak %.1f) · Load %.0f ms\nDraws: %d · Prims: %d · Trees: %d\nLOD0/1/Shd chunks: %d / %d / %d\n%s · Res %.0f%% · Shd %s · %s" % [
+		var text: String = "FPS: %.1f (1%% low: %.1f) · %.1f ms\nIdle: %.1f (o%.0f) · Move: %.1f (o%.0f)\nP50/95/99: %.1f / %.1f / %.1f ms\nMem: %.1f MiB · VRAM: %.1f MiB\nDraws: %d · Objs: %d · Prims: %d\nChar: %s · %.1f m/s · Trees: %d\n%s · Res %.0f%% · Shd %s · %s" % [
 			float(stats["avg_fps"]), float(stats["low_1pct_fps"]), frame_ms,
+			float(im["idle_fps"]), float(im["idle_avg_objs"]), float(im["move_fps"]), float(im["move_avg_objs"]),
 			float(stats["p50_ms"]), float(stats["p95_ms"]), float(stats["p99_ms"]),
-			mem_mib, peak_mib, _telemetry.load_time_ms,
-			draws, prims, _lod_visible_trees,
-			_lod0_tree_chunks, _lod1_tree_chunks, _shadow_tree_chunks,
+			mem_mib, vram_mib,
+			draws, objs, prims,
+			_player_char.current_state_name(), _last_horiz_speed, _lod_visible_trees,
 			str(p["name"]), float(p["scale"]) * 100.0, sh_txt, "FP" if _is_first_person else "TP"
 		]
 		_hud.update_metrics(text, float(stats["avg_fps"]), frame_ms)

@@ -20,6 +20,16 @@ var _ring_filled: int = 0
 var _recorded: PackedFloat32Array = PackedFloat32Array()
 var _recorded_count: int = 0
 
+# Idle vs Moving diagnostic accumulators (measures FPS variance without guessing)
+var _idle_ms_sum: float = 0.0
+var _idle_count: int = 0
+var _idle_objs_sum: int = 0
+var _idle_draws_sum: int = 0
+var _move_ms_sum: float = 0.0
+var _move_count: int = 0
+var _move_objs_sum: int = 0
+var _move_draws_sum: int = 0
+
 var last_stats: Dictionary = {
 	"avg_fps": 0.0,
 	"low_1pct_fps": 0.0,
@@ -36,13 +46,29 @@ func _init() -> void:
 	_ring.resize(RING_SIZE)
 	_scratch.resize(RING_SIZE)
 
-func record_frame(frame_ms: float, delta: float) -> String:
+func record_frame(frame_ms: float, delta: float, is_moving: bool = false, objs: int = 0, draws: int = 0) -> String:
 	## Records a frame sample and returns a short event string on phase transitions (or "").
 	var clamped_ms: float = clampf(frame_ms, 0.5, 250.0)
 	_ring[_ring_idx] = clamped_ms
 	_ring_idx = (_ring_idx + 1) % RING_SIZE
 	if _ring_filled < RING_SIZE:
 		_ring_filled += 1
+
+	# Split idle vs moving metrics (reset gently after 3600 samples so readings stay responsive)
+	if is_moving:
+		if _move_count >= 3600:
+			_move_ms_sum *= 0.5; _move_objs_sum = int(_move_objs_sum * 0.5); _move_draws_sum = int(_move_draws_sum * 0.5); _move_count = int(_move_count * 0.5)
+		_move_ms_sum += clamped_ms
+		_move_objs_sum += objs
+		_move_draws_sum += draws
+		_move_count += 1
+	else:
+		if _idle_count >= 3600:
+			_idle_ms_sum *= 0.5; _idle_objs_sum = int(_idle_objs_sum * 0.5); _idle_draws_sum = int(_idle_draws_sum * 0.5); _idle_count = int(_idle_count * 0.5)
+		_idle_ms_sum += clamped_ms
+		_idle_objs_sum += objs
+		_idle_draws_sum += draws
+		_idle_count += 1
 
 	if phase == "warmup":
 		elapsed += delta
@@ -62,10 +88,26 @@ func record_frame(frame_ms: float, delta: float) -> String:
 			return "recording_done"
 	return ""
 
+func get_idle_move_summary() -> Dictionary:
+	var idle_fps: float = 1000.0 / maxf(_idle_ms_sum / float(maxi(1, _idle_count)), 0.001) if _idle_count > 0 else 0.0
+	var move_fps: float = 1000.0 / maxf(_move_ms_sum / float(maxi(1, _move_count)), 0.001) if _move_count > 0 else 0.0
+	return {
+		"idle_fps": idle_fps,
+		"idle_samples": _idle_count,
+		"idle_avg_objs": float(_idle_objs_sum) / float(maxi(1, _idle_count)) if _idle_count > 0 else 0.0,
+		"idle_avg_draws": float(_idle_draws_sum) / float(maxi(1, _idle_count)) if _idle_count > 0 else 0.0,
+		"move_fps": move_fps,
+		"move_samples": _move_count,
+		"move_avg_objs": float(_move_objs_sum) / float(maxi(1, _move_count)) if _move_count > 0 else 0.0,
+		"move_avg_draws": float(_move_draws_sum) / float(maxi(1, _move_count)) if _move_count > 0 else 0.0
+	}
+
 func start_benchmark() -> void:
 	phase = "warmup"
 	elapsed = 0.0
 	_recorded_count = 0
+	_idle_ms_sum = 0.0; _idle_count = 0; _idle_objs_sum = 0; _idle_draws_sum = 0
+	_move_ms_sum = 0.0; _move_count = 0; _move_objs_sum = 0; _move_draws_sum = 0
 	if _recorded.size() < MAX_RECORD_SAMPLES:
 		_recorded.resize(MAX_RECORD_SAMPLES)
 
@@ -143,8 +185,8 @@ func export_json(scene_config: Dictionary) -> String:
 	var ver_info: Dictionary = Engine.get_version_info()
 	var payload := {
 		"app": "AFTERLANE",
-		"phase": "phase_3_v03_character_touch",
-		"version": "0.3.0",
+		"phase": "phase_3_v04_character_realism",
+		"version": "0.4.0",
 		"engine": "godot_" + str(ver_info.get("string", "4.4.1")),
 		"renderer": "gl_compatibility",
 		"gpu_adapter": RenderingServer.get_video_adapter_name(),
@@ -160,6 +202,7 @@ func export_json(scene_config: Dictionary) -> String:
 		"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 		"primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 		"objects_in_frame": int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
+		"idle_vs_moving": get_idle_move_summary(),
 		"scene_config": scene_config,
 		"benchmark_phase": phase,
 		"recording_duration_sec": elapsed if phase != "idle" else 0.0,

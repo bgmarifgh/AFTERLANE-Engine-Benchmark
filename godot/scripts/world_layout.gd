@@ -277,6 +277,25 @@ func clamp_camera_pos(focus: Vector3, desired: Vector3) -> Vector3:
 			if probe.x <= min_x + 0.25 or probe.x >= max_x - 0.25 or probe.z <= min_z + 0.25 or probe.z >= max_z - 0.25 or probe.y >= 3.35:
 				result = focus.lerp(desired, maxf(0.15, t - 0.12))
 				break
+	# Pull camera forward if colliding with nearby rock/tree prop in spatial hash
+	var cell: Vector2i = _cell_coords(result.x, result.z)
+	for dz in range(-1, 2):
+		var nz: int = cell.y + dz
+		if nz < 0 or nz >= COLLISION_GRID:
+			continue
+		for dx in range(-1, 2):
+			var nx: int = cell.x + dx
+			if nx < 0 or nx >= COLLISION_GRID:
+				continue
+			var bucket: Array = _collision_cells[nz * COLLISION_GRID + nx]
+			for item in bucket:
+				var rad: float = float(item["r"]) + 0.35
+				var ox: float = result.x - float(item["x"])
+				var oz: float = result.z - float(item["z"])
+				var d2: float = ox * ox + oz * oz
+				if d2 < rad * rad and result.y < sample_height(float(item["x"]), float(item["z"])) + 2.2:
+					result.x = float(item["x"]) + (ox / maxf(sqrt(d2), 0.001)) * rad
+					result.z = float(item["z"]) + (oz / maxf(sqrt(d2), 0.001)) * rad
 	# Always stay above terrain
 	var ground_y: float = sample_height(result.x, result.z) + 0.45
 	if result.y < ground_y:

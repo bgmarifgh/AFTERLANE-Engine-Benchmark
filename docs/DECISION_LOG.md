@@ -60,3 +60,13 @@ No engine has been selected as the winner for AFTERLANE. This log exists strictl
   - Replaced primitive block player with CC0 Grab3D *Hiker* rigged human (`14,999` tris, `24` bones, `1024×1024` albedo + `512×512` normal/ORM, `1.21 MB`) with `idle`/`walk`/`run`/`sprint`/`jump`/`land` animations, matching FP arms, subtle fill light, and skippable `3.2 s` spawn intro camera.
   - Fixed Android touch input by enabling `pointing/emulate_mouse_from_touch=true` in `project.godot` and adding raw multi-touch `InputEventScreenTouch` button dispatching with hold-safe debounce in `survival_hud.gd` so buttons work simultaneously with the joystick.
 - **v0.3.0 Evidence Available:** Static source/GLB verification only. **NOT yet built in GitHub Actions or tested on physical Redmi Note 7 Pro.**
+
+### Entry 004 — v0.3 Reported FPS Variance & v0.4 Human Character Realism Overhaul
+- **Status:** Active implementation (`v0.4.0` physical-device validation **pending**).
+- **v0.3.0 User-Reported Observation (Redmi Note 7 Pro screenshots):** FPS ranged **`~17.5 to 29.3 FPS`** depending on scene, sometimes higher while moving than standing still.
+- **v0.4.0 Root-Cause Fixes & Realism Upgrades:**
+  - Rebuilt `survivor.glb` from uncompressed CC0 Grab3D *Hiker* (`300k` tris) → **`23,999` tris (`u16`, `2.44 MB`)** with `--error 0.005 --lock-border`, preserving `+54%..77%` more head/face/hand/torso/leg geometry, **100% outward-wound `CULL_BACK`** (`doubleSided: false`, 304 flipped tris, 0 backwards remaining), **baked orthogonal `TANGENT` (`VEC4`)**, normalized `WEIGHTS_0` (`775` rows fixed), **`2048×2048` subtly weathered albedo**, **`1024×1024` normal map** (`scale 1.35`), and **`512×512` metallic-roughness**.
+  - Removed the expensive `_char_fill_light` `OmniLight3D` light pass on `_player`, replacing it with zero-extra-light directional rim lighting (`rim_enabled`, `DIFFUSE_LAMBERT_WRAP`) synced to the day/night cycle.
+  - Added explicit animation state machine (`IDLE`, `WALK`, `RUN`, `SPRINT`, `STOP`, `JUMP`, `LAND`) calibrated to measured FK stride speeds (`1.52 m/s` walk, `2.75 m/s` run) with foot-grounding offset (`-3.2 cm` during locomotion), refined TP camera framing + sprint FOV kick (`64° → 68°`) + prop collision guard, and idle-vs-moving FPS / visible objects / VRAM diagnostics.
+- **v0.4.0 Evidence Available:** Static GLB/texture/GDScript verification only. **NOT yet built in GitHub Actions or tested on physical Redmi Note 7 Pro.**
+

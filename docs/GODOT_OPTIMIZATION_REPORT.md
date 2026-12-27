@@ -138,3 +138,40 @@ Strictly local single-session prototype (no multiplayer, auth, backend, or fake 
 
 > **Verification Status:** Godot `4.4.1` is not installed locally in this authoring container, and **v0.3.0 has NOT been tested on a physical Redmi Note 7 Pro yet.** Build via GitHub Actions and re-record FPS/memory/draw-calls plus touch-button verification across both TP and FP views.
 
+---
+
+## 8. v0.4 Update — Human Character Realism Overhaul & FPS Variance Diagnostics
+
+### Reported v0.3 Physical-Device Symptoms (Redmi Note 7 Pro)
+- Latest screenshots showed FPS varying between **`~17.5` and `29.3 FPS`** depending on scene, sometimes **higher while moving** and **lower while standing still**.
+
+### Code-Level Causes Identified (To Be Measured on Device — Not Assumed)
+1. **Unnecessary `doubleSided: true` (`CULL_DISABLED`):** v0.3 disabled backface culling on the skinned `15k`-tri mesh even though it is `98.3%` outward-wound, doubling fragment & shadow overdraw on Adreno 612.
+2. **Extra `_char_fill_light` (`OmniLight3D`) on `_player`:** Added a dynamic multi-light ES 3.0 pass affecting the player, terrain, and shelter whenever nearby.
+3. **Missing vertex `TANGENT` attribute:** Forced GLES 3.0 fragment shaders to compute per-pixel `dFdx`/`dFdy` cotangent frames on every pixel of the character.
+4. **Why FPS can increase while moving vs standing still (3 testable hypotheses):**
+   - *H1 — Scene framing / visible objects / overdraw:* Standing at spawn faces the shelter + dense LOD0 forest + large character screen coverage; moving changes azimuth and frustum-culled object count.
+   - *H2 — Android/Snapdragon 675 DVFS boost:* Active touch drag/movement can trigger higher GPU/CPU clocks that down-clock when idle.
+   - *H3 — Light/shadow frustum overlap:* Moving out of shelter/`OmniLight3D` overlap changes per-pixel ALU load.
+   - **Added measurement:** `TelemetryRecorder` and the `Perf` HUD now split **`Idle` vs `Move` FPS**, average **`Objs`** (`RENDER_TOTAL_OBJECTS_IN_FRAME`), average draws, **`VRAM`**, **`Char` anim state**, and speed, and export them inside JSON (`idle_vs_moving`, `player_pos`, `dist_to_shelter_m`, `camera_yaw_deg`).
+
+### v0.4 Character Realism & Performance Upgrades
+| Area | v0.3 | v0.4 |
+|---|---|---|
+| Triangles (`u16` indices) | `14,999` (`--error 0.02`) | **`23,999`** (`--error 0.005 --lock-border`: head `+54%`, hands `+59%`, torso+pack `+55%`, legs `+77%`) |
+| Backface culling | `CULL_DISABLED` (`2×` fill) | **`CULL_BACK`** (`304` flipped tris, **`0` backwards remaining**) |
+| Vertex `TANGENT` | Missing (`dFdx`/`dFdy` ALU) | **Baked orthogonal `VEC4` (`0` NaN/Inf)** |
+| Skin weights (`WEIGHTS_0`) | Minor drift (`1.00018`) | **`775` rows re-normalized** (max err `1.1e-7`) |
+| Albedo texture | `1024×1024` | **`2048×2048`** subtly weathered & sharpened (`603 KB` JPEG) |
+| Normal texture | `512×512`, `scale 0.88` | **`1024×1024`, `scale 1.35`** (4× sharper weave/stitching/pores) |
+| Metallic-Roughness | `512×512` clamped `0.62..1.0` | **`512×512`, full PBR range** (`roughness 0.33..1.00`, `metallic 0..0.21`) |
+| Character fill lighting | Extra `OmniLight3D` pass | **Removed**; zero-extra-light **`rim_enabled` + `DIFFUSE_LAMBERT_WRAP`** synced to day/night |
+| Animation calibration | `walk / 2.25`, `run / 4.8` | **Measured FK strides:** `walk / 1.52 m/s`, `run / 2.75 m/s`, `-3.2 cm` locomotion foot-grounding, `STOP` settle state |
+| Third-person camera | `7.8 m`, wall/terrain clamp | **`6.2 m` framing**, look-ahead, sprint FOV (`64° → 68°`), prop collision guard, skippable `2.6 s` intro |
+
+### Honest Asset Limitation
+- Grab3D *Hiker* (`CC0 1.0`, red jacket + backpack identity preserved) has sculpted individual fingers & thumbs, but its 24-bone Meshy auto-rig does **not** include separate phalanx/finger bones.
+
+> **Verification Status:** Godot `4.4.1` is not installed locally in this container. **v0.4.0 has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
+
+
