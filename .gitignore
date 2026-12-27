@@ -1,19 +1,50 @@
+# Dependencies
+node_modules/
+.npm/
+
+# Build outputs
+dist/
+dist-ssr/
+*.local
+build/
+export/
+*.apk
+*.aab
+*.pck
+*.zip
+*.tpz
+
+# Godot generated cache/imports
+godot/.godot/
+godot/android/
+godot/override.cfg
+
+# Logs & local benchmark dumps
+*.log
+npm-debug.log*
+benchmark-results/*.json
+
+# Keystores & secrets (NEVER commit)
+*.keystore
+*.jks
+*.p12
+*.env
+.env.*
+
+# Editor / OS metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Workspace-local Android/AI Studio tooling (ignore if present)
 *.iml
 .gradle
 .kotlin
 /local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
+local.properties
 .externalNativeBuild
 .cxx
-local.properties
-.env
+/captures
 debug.keystore
 .android-preview/
