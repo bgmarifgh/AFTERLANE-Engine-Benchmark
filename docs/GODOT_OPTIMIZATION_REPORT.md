@@ -520,6 +520,31 @@ Inspection of `main.gd`, `world_layout.gd`, `town_builder.gd`, `drivable_car.gd`
 - **Known Limitations:** Rain streaks are GPU-wrapped around focus position without screen-space drop collision or planar puddle reflections (intentional mobile budget choice); thunder flashes are soft global ambient/sun pulses without directional lightning bolts; audio loops are procedural synth textures rather than field recordings.
 - **Device Test Checklist:** Build `Actions → Build Godot 4 Android Debug APK` (`versionCode 11`, `0.9.0-e5`), test `Wx:` button cycling through `CLEAR → CLOUDY → RAIN → FOG` in both Day and Night (`Sky:ON`/`OFF`), confirm wet ground/puddles/car sheen/subtle wet braking & steering, walk inside shelter/`House A`/`Factory_Hall`/`Barn_Main` and enter car to verify rain attenuation & roof-rain crossfade, listen for distant thunder & zone ambience shifts (forest vs town/industrial), switch `Qual: Low / Bal / High`, verify minimap has zero fake weather markers, and export `JSON` for per-weather profiling.
 
+---
+
+## 16. v0.10.0-e6 — Environment Phase E6 (World Streaming, Sector Management & LOD)
+
+### Scope & Preserved Systems
+- Introduces an `8 × 8` sector grid (`64` sectors total, `256 m × 256 m` each = `2,048 m × 2,048 m` outer grid, centered `2,000 m × 2,000 m` playable boundary `[-996, +996]`).
+- **Origin sector `(0, 0)` (`[-128, +128]`)** preserves all E1–E5 systems untouched: terrain (**`0.00000000 m` diff vs E5**), shelter, campfire, `760` trees, *Millbrook Crossing*, drivable car, *Westgate Depot*, *Oakridge Farms*, *Millbrook Creek*, `3` bridges, `WeatherController`, `120 s` day/night cycle, `survivor.glb`, v0.4.1 idle, touch controls, and `Bag`.
+
+### Architecture & Streaming Design
+| Component | Script | Responsibility |
+|---|---|---|
+| Sector Math & Continuity | `world_layout.gd` + `seeded_rng.gd` | `sx, sz ∈ [-4, 3]` (`sec_%d_%d`), `hash_sector_seed()`, smooth `128..196 m` rim fade-out, macro outer hills, `920..1024 m` border hills, full `2 km` E–W road recovery, extra-collider collision API |
+| Persistent State Store | `world_state_store.gd` | Sector-keyed dictionary + `user://afterlane_world_state.json` persistence: visited flags, tree states, objects, interactions, vehicle state, empty `structures` schema |
+| Sector Manager (3 LODs) | `sector_manager.gd` | Origin `(0, 0)` locked active; outer sectors share `MeshFactory` materials (`0` duplicated textures). `NEAR` (`32×32`, full trees/rocks/colliders), `MIDDLE` (`16×16`, 50% trees, rocks/colliders), `FAR` (`8×8` vertex-color matte, 10-tri tree impostors, no collision) |
+| Dynamic World Streamer | `world_streamer.gd` | Directional vehicle look-ahead (`clampf(speed * 2.4, 18, 68 m)`), caps (`Low`: `9`+origin, `Bal`: `16`+origin, `High`: `25`+origin), max `1` prep stage/frame and `1` unload/tick |
+| Horizon Ring Relocation | `mesh_factory.gd` | Moved `DistantHorizonHills` radii from `124..445 m` to `1018..1620 m` so outer traversal never hits a skyline wall |
+| Multi-Sector Minimap | `minimap.gd` | Retains `256×256` origin map (`1 m/px`) + adds single `512×512` RGBA8 fog-of-war world atlas (`1.0 MiB` VRAM, `2` samplers total); lazy `reveal_sector()`, `256 m` zoom tier, active sector badge |
+| Vehicle Safety Guard | `drivable_car.gd` | Queries nearby outer-sector colliders; applies smooth braking hold (`preload_hold = true`) if approaching an unready sector |
+
+### Honest E5 vs E6 Status & Verification
+- **Static & Deterministic Verification (Python, NOT Godot runtime):** `18` GDScript files + `6` shaders + `9` WAVs (`0` syntax/delimiter/`res://`/shader errors), `47/47` `Perf` overlay format specs (`280 px` clear of bottom-left vitals at `1280×720`), `0.00000000 m` origin diff vs E5, max edge step across `±0.01 m` = `0.00640 m` terrain / `0.001459 m` road / `0.005067 m` river, `64/64` unique deterministic sector seeds, streaming caps verified (`Low: 10`, `Bal: 16`, `High: 25` peak of `64`).
+- **Performance / Memory (Redmi Note 7 Pro):** **NOT tested** — Godot `4.4.1` is NOT installed locally, no screenshots or local APK exist, and **`v0.10.0-e6` has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.** Do NOT claim streaming FPS stability, VRAM headroom, or production-readiness until physical-device JSON exports are collected.
+- **Known Limitations:** Outer sectors use procedural woodland/countryside/highway-corridor/river-valley biomes with occasional concrete ruin shells (no full secondary towns yet); player-built `structures` persistence is schema-only (no construction mechanic in E6); minimap atlas stores `64×64` px per outer sector (`4 m/px`) rather than `256×256`.
+- **Device Test Checklist:** Build `Actions → Build Godot 4 Android Debug APK` (`versionCode 12`, `0.10.0-e6`), install on Redmi Note 7 Pro, drive east past `x = +128 m` along the main highway and north/south across sector edges, verify smooth terrain/road transitions (no cliffs or horizon wall blocking `(0,0)`), check `Sec:` HUD readout stays bounded (`<= 16–17` on `Bal`), confirm minimap reveals newly visited sectors out of fog-of-war without marker jumps, test `Low/Bal/High` presets, return to `(0,0)` to confirm deterministic layout & E1–E5 preservation, and export `JSON` for real Adreno 612 streaming/memory metrics.
+
 
 
 

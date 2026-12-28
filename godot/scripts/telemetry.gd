@@ -384,8 +384,8 @@ func export_json(scene_config: Dictionary) -> String:
 	var ver_info: Dictionary = Engine.get_version_info()
 	var payload := {
 		"app": "AFTERLANE",
-		"phase": "environment_e5_dynamic_weather",
-		"version": "0.9.0-e5",
+		"phase": "vehicle_hud_visual_polish",
+		"version": "0.11.0-polish",
 		"engine": "godot_" + str(ver_info.get("string", "4.4.1")),
 		"renderer": "gl_compatibility",
 		"gpu_adapter": RenderingServer.get_video_adapter_name(),
@@ -406,6 +406,8 @@ func export_json(scene_config: Dictionary) -> String:
 		"town_vs_forest_driving": get_town_driving_summary(),
 		"e4_districts": get_e4_districts_summary(),
 		"weather_states": get_weather_summary(),
+		"world_streaming": scene_config.get("streaming", {}),
+		"world_persistence": scene_config.get("persistence", {}),
 		"scene_config": scene_config,
 		"benchmark_phase": phase,
 		"recording_duration_sec": elapsed if phase != "idle" else 0.0,

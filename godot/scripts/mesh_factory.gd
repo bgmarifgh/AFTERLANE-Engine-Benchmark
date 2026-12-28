@@ -367,12 +367,12 @@ static func build_terrain_mesh(grid_res: int = 72) -> ArrayMesh:
 	return st.commit()
 
 static func build_distant_hills_mesh() -> ArrayMesh:
-	## Low-poly rolling countryside skyline ring surrounding the 256 m E1 sector (0 shadows).
+	## Low-poly rolling countryside skyline ring surrounding the 2,048 m x 2,048 m E6 sector grid (0 shadows).
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var segs: int = 64
-	var radii: Array[float] = [124.0, 165.0, 220.0, 285.0, 360.0, 445.0]
+	var radii: Array[float] = [1018.0, 1180.0, 1380.0, 1620.0]
 	var low_col := Color(0.24, 0.27, 0.22)
 	var mid_col := Color(0.28, 0.30, 0.27)
 	var ridge_col := Color(0.35, 0.36, 0.35)
@@ -388,10 +388,10 @@ static func build_distant_hills_mesh() -> ArrayMesh:
 			var p01 := _hill_ring_point(r1, a0, r_i + 1)
 			var p11 := _hill_ring_point(r1, a1, r_i + 1)
 
-			var c00 := low_col.lerp(mid_col, clampf(p00.y / 22.0, 0.0, 1.0)).lerp(ridge_col, clampf((p00.y - 20.0) / 30.0, 0.0, 1.0))
-			var c10 := low_col.lerp(mid_col, clampf(p10.y / 22.0, 0.0, 1.0)).lerp(ridge_col, clampf((p10.y - 20.0) / 30.0, 0.0, 1.0))
-			var c01 := low_col.lerp(mid_col, clampf(p01.y / 22.0, 0.0, 1.0)).lerp(ridge_col, clampf((p01.y - 20.0) / 30.0, 0.0, 1.0))
-			var c11 := low_col.lerp(mid_col, clampf(p11.y / 22.0, 0.0, 1.0)).lerp(ridge_col, clampf((p11.y - 20.0) / 30.0, 0.0, 1.0))
+			var c00 := low_col.lerp(mid_col, clampf(p00.y / 38.0, 0.0, 1.0)).lerp(ridge_col, clampf((p00.y - 34.0) / 52.0, 0.0, 1.0))
+			var c10 := low_col.lerp(mid_col, clampf(p10.y / 38.0, 0.0, 1.0)).lerp(ridge_col, clampf((p10.y - 34.0) / 52.0, 0.0, 1.0))
+			var c01 := low_col.lerp(mid_col, clampf(p01.y / 38.0, 0.0, 1.0)).lerp(ridge_col, clampf((p01.y - 34.0) / 52.0, 0.0, 1.0))
+			var c11 := low_col.lerp(mid_col, clampf(p11.y / 38.0, 0.0, 1.0)).lerp(ridge_col, clampf((p11.y - 34.0) / 52.0, 0.0, 1.0))
 
 			_add_tri_vcols(st, p00, Vector2.ZERO, c00, p10, Vector2.ZERO, c10, p11, Vector2.ZERO, c11, Vector3.UP)
 			_add_tri_vcols(st, p00, Vector2.ZERO, c00, p11, Vector2.ZERO, c11, p01, Vector2.ZERO, c01, Vector3.UP)
@@ -403,18 +403,18 @@ static func _hill_ring_point(radius: float, angle: float, ring_idx: int) -> Vect
 	var x: float = cos(angle) * radius
 	var z: float = sin(angle) * radius
 	if ring_idx == 0:
-		# Tuck inner rim softly below E1 square edge to prevent any sky seams
-		var cx: float = clampf(x, -126.0, 126.0)
-		var cz: float = clampf(z, -126.0, 126.0)
-		return Vector3(x, WorldLayout.sample_height(cx, cz) - 1.1, z)
-	var t: float = float(ring_idx) / 5.0
+		# Tuck inner rim softly beneath outer 2 km playable border to prevent sky seams
+		var cx: float = clampf(x, -WorldLayout.WORLD_OUTER_HALF + 2.0, WorldLayout.WORLD_OUTER_HALF - 2.0)
+		var cz: float = clampf(z, -WorldLayout.WORLD_OUTER_HALF + 2.0, WorldLayout.WORLD_OUTER_HALF - 2.0)
+		return Vector3(x, WorldLayout.sample_height(cx, cz) - 2.0, z)
+	var t: float = float(ring_idx) / 3.0
 	var ridge_wave: float = (
-		sin(angle * 3.0 + 0.6) * 0.42 +
-		cos(angle * 7.0 - 1.1) * 0.30 +
-		sin(angle * 13.0 + radius * 0.015) * 0.28
+		sin(angle * 4.0 + 0.6) * 0.42 +
+		cos(angle * 9.0 - 1.1) * 0.30 +
+		sin(angle * 15.0 + radius * 0.008) * 0.28
 	)
-	var base_h: float = 4.5 + t * t * 44.0
-	var y: float = maxf(1.5, base_h + ridge_wave * (8.0 + t * 24.0))
+	var base_h: float = 18.0 + t * t * 76.0
+	var y: float = maxf(6.0, base_h + ridge_wave * (14.0 + t * 34.0))
 	return Vector3(x, y, z)
 
 static func build_building_mesh() -> ArrayMesh:

@@ -96,12 +96,19 @@ var _layout: WorldLayout
 var _survival: SurvivalState
 var _telemetry: TelemetryRecorder
 var _hud: SurvivalHud
+var _state_store: WorldStateStore
+var _sector_manager: SectorManager
+var _streamer: WorldStreamer
 
 var _shared_mat: StandardMaterial3D
 var _terrain_mat: Material
 var _weather: WeatherController
 var _wind_foliage_mats: Array = []
 var _wind_bark_mats: Array = []
+var _shared_tree_lod1_meshes: Array[ArrayMesh] = []
+var _shared_tree_lod2_meshes: Array[ArrayMesh] = []
+var _shared_rock_mesh: Mesh
+var _shared_rock_mat: Material
 var _env: Environment
 var _sky_mat: ProceduralSkyMaterial
 var _sun: DirectionalLight3D
@@ -129,13 +136,18 @@ var _pickup_mm: MultiMesh
 var _beacon: MeshInstance3D
 
 var _campfire_flame: MeshInstance3D
+var _campfire_flame_inner: MeshInstance3D
+var _campfire_embers: CPUParticles3D
+var _campfire_smoke: CPUParticles3D
 var _campfire_light: OmniLight3D
+var _fx_enabled: bool = true
 
 var _quality_idx: int = 1 # Default: Balanced
 var _is_first_person: bool = false
 var _yaw: float = -1.35 # Looks east-southeast across campfire, road, drivable car & Millbrook Crossing
 var _pitch: float = deg_to_rad(10.0)
 var _cam_dist: float = 6.2
+var _car_cam_dist: float = 7.4
 var _cam_mouse_drag: bool = false
 var _head_bob_t: float = 0.0
 var _intro_active: bool = true
@@ -192,6 +204,7 @@ func _ready() -> void:
 	_build_player()
 	_build_camera()
 	_build_hud()
+	_setup_world_streaming()
 
 	_apply_quality_preset(_quality_idx, false)
 	_apply_day_night(_day_progress)
@@ -344,6 +357,8 @@ func _build_chunked_environment() -> void:
 		tree_lod0_meshes.append(MeshFactory.build_tree_mesh(sp, 0, bm, variant_leaf_mats[sp]))
 		tree_lod1_meshes.append(MeshFactory.build_tree_mesh(sp, 1, bm, variant_leaf_mats[sp]))
 		tree_lod2_meshes.append(MeshFactory.build_tree_mesh(sp, 2, bm, variant_leaf_mats[sp]))
+	_shared_tree_lod1_meshes = tree_lod1_meshes
+	_shared_tree_lod2_meshes = tree_lod2_meshes
 
 	# Real CC0 photogrammetry boulder for instanced rock chunks (fallback if missing)
 	var rock0_info := _extract_glb_mesh_and_mat("boulder_01")
@@ -352,6 +367,8 @@ func _build_chunked_environment() -> void:
 	var rock_lod0_mat: Material = rock0_info.get("material", _shared_mat) as Material
 	var rock_lod1_mesh: Mesh = rock1_info.get("mesh", rock_lod0_mesh) as Mesh
 	var rock_lod1_mat: Material = rock1_info.get("material", rock_lod0_mat) as Material
+	_shared_rock_mesh = rock_lod1_mesh
+	_shared_rock_mat = rock_lod1_mat
 
 	var total_chunks: int = WorldLayout.CHUNK_GRID * WorldLayout.CHUNK_GRID
 	var half: float = WorldLayout.HALF_WORLD
@@ -780,6 +797,83 @@ func _setup_weather() -> void:
 	add_child(_weather)
 	_weather.setup(self, _layout, _terrain_mat, water_mat, _wind_foliage_mats, _wind_bark_mats, wet_entries)
 
+func _setup_world_streaming() -> void:
+	_state_store = WorldStateStore.new()
+	var loaded_save: bool = _state_store.load_from_disk()
+	var origin_id: String = WorldLayout.sector_id(Vector2i(0, 0))
+	if loaded_save:
+		# Restore saved vehicle pose/state across sessions while staying safely inside playable bounds
+		if _car != null:
+			var vs: Dictionary = _state_store.get_vehicle_state()
+			var vx: float = clampf(float(vs.get("pos_x", WorldLayout.CAR_SPAWN_X)), -WorldLayout.WORLD_PLAYER_BOUND + 6.0, WorldLayout.WORLD_PLAYER_BOUND - 6.0)
+			var vz: float = clampf(float(vs.get("pos_z", WorldLayout.CAR_SPAWN_Z)), -WorldLayout.WORLD_PLAYER_BOUND + 6.0, WorldLayout.WORLD_PLAYER_BOUND - 6.0)
+			var vyaw: float = float(vs.get("yaw", WorldLayout.CAR_SPAWN_YAW))
+			_car.setup(_layout, vx, vz, vyaw)
+			if bool(vs.get("headlights_on", false)) and not _car.headlights_on:
+				_car.toggle_headlights(_quality_idx != 0)
+		# Restore origin campfire & collected pickup interaction state
+		if bool(_state_store.get_interaction(origin_id, "campfire_lit", false)):
+			_survival.campfire_lit = true
+			if _campfire_flame != null:
+				_campfire_flame.visible = true
+			if _campfire_flame_inner != null:
+				_campfire_flame_inner.visible = true
+			if _campfire_light != null:
+				_campfire_light.visible = true
+		for i in range(_layout.targets.size()):
+			if str(_state_store.get_object_state(origin_id, "pickup_%d" % i, "present")) == "collected":
+				_layout.targets[i]["collected"] = true
+				if _pickup_mm != null:
+					_pickup_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -20.0, 0.0)))
+	var water_mat: Material = _e4_info.get("water_mat", null) as Material
+	_sector_manager = SectorManager.new()
+	_sector_manager.name = "SectorManager"
+	add_child(_sector_manager)
+	_sector_manager.setup(
+		_state_store,
+		_terrain_mat,
+		_shared_mat,
+		water_mat,
+		_shared_tree_lod1_meshes,
+		_shared_tree_lod2_meshes,
+		_shared_rock_mesh,
+		_shared_rock_mat
+	)
+	_sector_manager.sector_loaded.connect(func(coord: Vector2i, lod: int):
+		if lod >= SectorManager.SectorLod.MIDDLE and _hud != null:
+			_hud.reveal_minimap_sector(coord)
+	)
+	for vsid in _state_store.get_visited_sector_ids():
+		var parts: PackedStringArray = vsid.split("_")
+		if parts.size() == 3:
+			_hud.reveal_minimap_sector(Vector2i(int(parts[1]), int(parts[2])))
+	_streamer = WorldStreamer.new()
+	_streamer.name = "WorldStreamer"
+	add_child(_streamer)
+	_streamer.setup(_sector_manager, _state_store, _quality_idx)
+	_streamer.force_refresh(Vector2(_player.position.x, _player.position.z), Vector2.ZERO, false)
+	if _car != null:
+		_car.sector_manager = _sector_manager
+		# Ensure the sector containing the restored car is also ready if parked away from origin
+		var car_sec: Vector2i = WorldLayout.world_to_sector(_car.position.x, _car.position.z)
+		if car_sec != Vector2i(0, 0):
+			_state_store.mark_visited(WorldLayout.sector_id(car_sec))
+			_hud.reveal_minimap_sector(car_sec)
+
+func _persist_world_state() -> void:
+	if _state_store == null:
+		return
+	if _car != null:
+		_state_store.update_vehicle_state(_car.position.x, _car.position.z, _car.vehicle_yaw, _car.headlights_on, _car.surface_type)
+	_state_store.save_to_disk()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_persist_world_state()
+
+func _exit_tree() -> void:
+	_persist_world_state()
+
 func _build_pickups() -> void:
 	_pickup_mm = MultiMesh.new()
 	_pickup_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -837,11 +931,71 @@ func _build_campfire() -> void:
 	fmesh.height = 0.62
 	fmesh.radial_segments = 6
 	_campfire_flame.mesh = fmesh
-	_campfire_flame.material_override = MeshFactory.make_unshaded_color_material(Color(1.0, 0.56, 0.16))
+	_campfire_flame.material_override = MeshFactory.make_unshaded_color_material(Color(1.0, 0.50, 0.14))
 	_campfire_flame.position = Vector3(WorldLayout.CAMPFIRE_POS.x, cf_y + 0.44, WorldLayout.CAMPFIRE_POS.y)
 	_campfire_flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_campfire_flame.visible = false
 	add_child(_campfire_flame)
+
+	_campfire_flame_inner = MeshInstance3D.new()
+	var imesh := CylinderMesh.new()
+	imesh.top_radius = 0.0
+	imesh.bottom_radius = 0.13
+	imesh.height = 0.42
+	imesh.radial_segments = 6
+	_campfire_flame_inner.mesh = imesh
+	_campfire_flame_inner.material_override = MeshFactory.make_unshaded_color_material(Color(1.0, 0.86, 0.42))
+	_campfire_flame_inner.position = Vector3(WorldLayout.CAMPFIRE_POS.x, cf_y + 0.36, WorldLayout.CAMPFIRE_POS.y)
+	_campfire_flame_inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_campfire_flame_inner.visible = false
+	add_child(_campfire_flame_inner)
+
+	var emb_mat := StandardMaterial3D.new()
+	emb_mat.albedo_color = Color(1.0, 0.72, 0.26, 0.92)
+	emb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	emb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	emb_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	var emb_q := QuadMesh.new(); emb_q.size = Vector2(0.08, 0.08)
+	_campfire_embers = CPUParticles3D.new()
+	_campfire_embers.position = Vector3(WorldLayout.CAMPFIRE_POS.x, cf_y + 0.46, WorldLayout.CAMPFIRE_POS.y)
+	_campfire_embers.amount = 14
+	_campfire_embers.lifetime = 1.4
+	_campfire_embers.randomness = 0.6
+	_campfire_embers.mesh = emb_q
+	_campfire_embers.material_override = emb_mat
+	_campfire_embers.direction = Vector3(0.0, 1.0, 0.0)
+	_campfire_embers.spread = 22.0
+	_campfire_embers.initial_velocity_min = 0.9
+	_campfire_embers.initial_velocity_max = 2.0
+	_campfire_embers.gravity = Vector3(0.25, 0.15, 0.10)
+	_campfire_embers.emitting = false
+	_campfire_embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_campfire_embers)
+
+	var smk_mat := StandardMaterial3D.new()
+	smk_mat.albedo_color = Color(0.56, 0.56, 0.54, 0.22)
+	smk_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smk_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smk_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smk_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var smk_q := QuadMesh.new(); smk_q.size = Vector2(0.56, 0.56)
+	_campfire_smoke = CPUParticles3D.new()
+	_campfire_smoke.position = Vector3(WorldLayout.CAMPFIRE_POS.x, cf_y + 0.72, WorldLayout.CAMPFIRE_POS.y)
+	_campfire_smoke.amount = 10
+	_campfire_smoke.lifetime = 2.8
+	_campfire_smoke.randomness = 0.5
+	_campfire_smoke.mesh = smk_q
+	_campfire_smoke.material_override = smk_mat
+	_campfire_smoke.direction = Vector3(0.0, 1.0, 0.0)
+	_campfire_smoke.spread = 16.0
+	_campfire_smoke.initial_velocity_min = 0.5
+	_campfire_smoke.initial_velocity_max = 1.1
+	_campfire_smoke.gravity = Vector3(0.18, 0.08, 0.08)
+	_campfire_smoke.scale_amount_min = 0.7
+	_campfire_smoke.scale_amount_max = 1.9
+	_campfire_smoke.emitting = false
+	_campfire_smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_campfire_smoke)
 
 	_campfire_light = OmniLight3D.new()
 	_campfire_light.light_color = Color(1.0, 0.62, 0.28)
@@ -902,7 +1056,12 @@ func _build_hud() -> void:
 		_quality_idx = (_quality_idx + 1) % QUALITY_PRESETS.size()
 		_apply_quality_preset(_quality_idx, true)
 	)
-	_hud.zoom_delta.connect(func(d: float): _cam_dist = clampf(_cam_dist + d, 2.8, 13.0))
+	_hud.zoom_delta.connect(func(d: float):
+		if _in_vehicle:
+			_car_cam_dist = clampf(_car_cam_dist + d, 5.2, 11.5)
+		else:
+			_cam_dist = clampf(_cam_dist + d, 2.8, 13.0)
+	)
 	_hud.camera_drag.connect(_rotate_camera)
 	_hud.start_benchmark_pressed.connect(_start_benchmark)
 	_hud.export_json_pressed.connect(_export_json)
@@ -923,8 +1082,15 @@ func _build_hud() -> void:
 	_hud.vehicle_cam_pressed.connect(_toggle_vehicle_cam)
 	_hud.toggle_headlights_pressed.connect(_toggle_headlights)
 	_hud.recover_vehicle_pressed.connect(_recover_vehicle)
+	_hud.indicator_pressed.connect(func(mode: int):
+		if _car != null:
+			var active_m: int = _car.set_indicator(mode)
+			_hud.set_indicator_visual(active_m, _car._indicator_blink_on)
+	)
+	_hud.toggle_effects_pressed.connect(_toggle_effects)
 	add_child(_hud)
 	_hud.setup_minimap(_layout)
+	_hud.set_effects_label(_fx_enabled)
 
 func _rotate_camera(delta: Vector2) -> void:
 	_intro_active = false
@@ -969,6 +1135,17 @@ func _toggle_headlights() -> void:
 	var on: bool = _car.toggle_headlights(allow_spots)
 	_hud.set_headlights_label(on)
 	_hud.show_toast("Headlights ON" if on else "Headlights OFF")
+
+func _toggle_effects() -> void:
+	_fx_enabled = not _fx_enabled
+	if _car != null:
+		_car.set_effects_enabled(_fx_enabled)
+	if _campfire_embers != null:
+		_campfire_embers.emitting = _fx_enabled and _survival.campfire_lit
+	if _campfire_smoke != null:
+		_campfire_smoke.emitting = _fx_enabled and _survival.campfire_lit
+	_hud.set_effects_label(_fx_enabled)
+	_hud.show_toast("Effects ON (dust, smoke, halos)" if _fx_enabled else "Effects OFF (baseline)", 2.2)
 
 func _recover_vehicle() -> void:
 	if _car == null:
@@ -1036,6 +1213,8 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 
 	if _car != null:
 		_car.apply_quality_lights(idx != 0)
+	if _streamer != null:
+		_streamer.set_quality_preset(idx)
 	_hud.set_quality_label(str(p["name"]))
 	_update_chunk_lods()
 	if notify:
@@ -1175,9 +1354,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			_cam_mouse_drag = mb.pressed
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed and not _is_first_person:
-			_cam_dist = clampf(_cam_dist - 0.9, 2.8, 13.0)
+			if _in_vehicle:
+				_car_cam_dist = clampf(_car_cam_dist - 0.8, 5.2, 11.5)
+			else:
+				_cam_dist = clampf(_cam_dist - 0.9, 2.8, 13.0)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed and not _is_first_person:
-			_cam_dist = clampf(_cam_dist + 0.9, 2.8, 13.0)
+			if _in_vehicle:
+				_car_cam_dist = clampf(_car_cam_dist + 0.8, 5.2, 11.5)
+			else:
+				_cam_dist = clampf(_cam_dist + 0.9, 2.8, 13.0)
 	elif event is InputEventMouseMotion and _cam_mouse_drag:
 		var mm := event as InputEventMouseMotion
 		_rotate_camera(mm.relative)
@@ -1284,6 +1469,7 @@ func _exit_vehicle() -> void:
 	_player_char.set_cabin_hidden(false)
 	_player_char.set_seated_driving(false)
 	_hud.set_driving_mode(false)
+	_persist_world_state()
 	_hud.show_toast("Vehicle parked")
 
 func _try_interact() -> void:
@@ -1299,6 +1485,8 @@ func _try_interact() -> void:
 		var t: Dictionary = _layout.targets[idx]
 		t["collected"] = true
 		_pickup_mm.set_instance_transform(idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -20.0, 0.0)))
+		if _state_store != null:
+			_state_store.set_object_state(WorldLayout.sector_id(Vector2i(0, 0)), "pickup_%d" % idx, "collected")
 		var msg: String = _survival.collect_pickup(int(t["type"]))
 		_player_char.trigger_interact_gesture()
 		_hud.show_toast(msg)
@@ -1307,7 +1495,13 @@ func _try_interact() -> void:
 	if _is_near_campfire_interact():
 		var msg: String = _survival.toggle_campfire()
 		_campfire_flame.visible = _survival.campfire_lit
+		if _campfire_flame_inner != null: _campfire_flame_inner.visible = _survival.campfire_lit
 		_campfire_light.visible = _survival.campfire_lit
+		if _campfire_embers != null: _campfire_embers.emitting = _fx_enabled and _survival.campfire_lit
+		if _campfire_smoke != null: _campfire_smoke.emitting = _fx_enabled and _survival.campfire_lit
+		if _state_store != null:
+			_state_store.set_interaction(WorldLayout.sector_id(Vector2i(0, 0)), "campfire_lit", _survival.campfire_lit)
+		_persist_world_state()
 		_player_char.trigger_interact_gesture()
 		_hud.show_toast(msg)
 		_hud.update_survival(_survival)
@@ -1351,19 +1545,27 @@ func _apply_day_night(progress: float) -> void:
 	_sun.light_energy = lerpf(0.28, 1.62, day_f) * wx_sun_dim + wx_flash * 0.55
 	_sun.light_color = Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.84, 0.64), twilight_w * 0.65).lerp(Color(1.0, 0.95, 0.86), clampf(day_f * 1.15 - 0.15, 0.0, 1.0)).lerp(Color(0.80, 0.84, 0.90), wx_desat * 0.40)
 	_player_char.set_day_factor(day_f)
+	if _car != null:
+		_car.set_day_factor(day_f)
 
 	var total_minutes: int = int(progress * 1440.0) % 1440
 	var hh: int = total_minutes / 60
 	var mm: int = total_minutes % 60
-	var phase_str: String = "Night"
-	if progress >= 0.22 and progress < 0.34:
-		phase_str = "Dawn"
-	elif progress >= 0.34 and progress < 0.72:
-		phase_str = "Day"
-	elif progress >= 0.72 and progress < 0.84:
-		phase_str = "Dusk"
+	var loc_label: String = "Clearing"
+	if _current_zone == "town":
+		loc_label = "Millbrook"
+	elif _current_zone == "industrial":
+		loc_label = "Westgate Depot"
+	elif _current_zone == "farm":
+		loc_label = "Oakridge Farms"
+	elif _current_zone == "river":
+		loc_label = "Millbrook Creek"
+	elif _current_zone == "dense_forest" or _current_zone == "woodland":
+		loc_label = "Forest"
+	elif _current_zone == "roadside":
+		loc_label = "Highway"
 	var wx_str: String = _weather.get_state_name().capitalize() if _weather != null else "Clear"
-	_hud.set_clock("Day %d · %02d:%02d · %s · %s" % [_day_number, hh, mm, phase_str, wx_str])
+	_hud.set_clock("%s · %02d:%02d · %s" % [loc_label, hh, mm, wx_str])
 
 func _start_benchmark() -> void:
 	_telemetry.start_benchmark()
@@ -1441,7 +1643,11 @@ func _build_scene_config() -> Dictionary:
 		"in_vehicle": _in_vehicle,
 		"car_speed_kmh": _car.get_speed_kmh() if _car != null else 0.0,
 		"car_surface": _car.surface_type if _car != null else "none",
+		"car_indicator_mode": _car.indicator_mode if _car != null else 0,
+		"fx_enabled": _fx_enabled,
 		"weather": _weather.get_stats() if _weather != null else {},
+		"streaming": _sector_manager.get_stats() if _sector_manager != null else {},
+		"persistence": _state_store.export_summary() if _state_store != null else {},
 		"debug_diagnostics": _build_debug_diagnostics()
 	}
 
@@ -1473,7 +1679,11 @@ func _build_debug_diagnostics() -> Dictionary:
 		"wx_auto": bool(wx_stats.get("auto_cycle", true)),
 		"wx_rain_particles": int(wx_stats.get("rain_particles", 0)),
 		"wx_sheltered": bool(wx_stats.get("sheltered", false)),
-		"wx_wetness": float(wx_stats.get("wetness", 0.0))
+		"wx_wetness": float(wx_stats.get("wetness", 0.0)),
+		"sec_cur": [WorldLayout.world_to_sector(_player.position.x, _player.position.z).x, WorldLayout.world_to_sector(_player.position.x, _player.position.z).y],
+		"sec_loaded": int(_sector_manager.get_stats().get("loaded_count", 1)) if _sector_manager != null else 1,
+		"sec_active": int(_sector_manager.get_stats().get("active_count", 1)) if _sector_manager != null else 1,
+		"sec_revealed": _hud.minimap.revealed_sector_count if map_ok else 1
 	}
 
 func _export_json() -> void:
@@ -1507,6 +1717,12 @@ func _process(raw_delta: float) -> void:
 			_weather_car_timer = 0.0
 			if _car != null:
 				_car.apply_weather(_weather.wetness, _weather.rain_intensity)
+
+	# Step E6 time-sliced world streaming & directional vehicle look-ahead
+	if _streamer != null:
+		var stream_focus := Vector2(_car.position.x, _car.position.z) if (_in_vehicle and _car != null) else Vector2(_player.position.x, _player.position.z)
+		var stream_vel := _car.velocity_xz if (_in_vehicle and _car != null) else Vector2(-sin(_player.rotation.y), -cos(_player.rotation.y)) * _last_horiz_speed
+		_streamer.step(delta, stream_focus, stream_vel, _in_vehicle)
 
 	# Throttled day/night + weather lighting update (~10 Hz to avoid per-frame uniform churn)
 	var need_sky_tick: bool = _cycle_enabled or (_weather != null and (_weather.is_transitioning() or _weather.thunder_flash > 0.005))
@@ -1563,15 +1779,17 @@ func _process(raw_delta: float) -> void:
 			if absf(_car.signed_speed) > 1.2:
 				_vehicle_cam_yaw_off = lerpf(_vehicle_cam_yaw_off, 0.0, minf(1.0, delta * 2.4))
 			var cam_yaw: float = _car.vehicle_yaw + _vehicle_cam_yaw_off
-			var focus_c: Vector3 = _car.position + Vector3(0.0, 1.35, 0.0)
+			var focus_c: Vector3 = _car.position + Vector3(0.0, 1.42, 0.0)
 			var back_dir := Vector3(sin(cam_yaw), 0.0, cos(cam_yaw))
-			var desired_c: Vector3 = focus_c + back_dir * 7.2 + Vector3(0.0, 2.55, 0.0)
+			var lift_y: float = lerpf(2.25, 3.25, clampf((_car_cam_dist - 5.2) / 6.3, 0.0, 1.0))
+			var desired_c: Vector3 = focus_c + back_dir * _car_cam_dist + Vector3(0.0, lift_y, 0.0)
 			var clamped_c: Vector3 = _layout.clamp_camera_pos(focus_c, desired_c)
-			_camera.position = _camera.position.lerp(clamped_c, minf(1.0, delta * 9.0))
-			_camera.look_at(focus_c - back_dir * 2.2, Vector3.UP)
+			_camera.position = _camera.position.lerp(clamped_c, minf(1.0, delta * 9.5))
+			_camera.look_at(focus_c - back_dir * 2.4, Vector3.UP)
 
 		_beacon.visible = false
-		_hud.set_prompt("", false)
+		_hud.set_prompt("Streaming sector..." if _car.preload_hold else "", _car.preload_hold)
+		_hud.set_indicator_visual(_car.indicator_mode, _car._indicator_blink_on)
 		_hud.update_speedometer(_car.get_speed_kmh(), _car.get_gear_label(), _car.surface_type, _car.get_rpm_ratio())
 	else:
 		# Settle parked car gently only if still coasting
@@ -1606,10 +1824,11 @@ func _process(raw_delta: float) -> void:
 			var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 			var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
 			wish_dir = (right * move.x - fwd * move.y).normalized()
+			var extra_p_cols: Array = _sector_manager.get_nearby_colliders(_player.position.x, _player.position.z, 16.0) if _sector_manager != null else []
 			var next_xz: Vector2 = _layout.resolve_player_collision(Vector2(
 				_player.position.x + wish_dir.x * speed * delta,
 				_player.position.z + wish_dir.z * speed * delta
-			))
+			), extra_p_cols)
 			_player.position.x = next_xz.x
 			_player.position.z = next_xz.y
 			if not _is_first_person:
@@ -1699,9 +1918,15 @@ func _process(raw_delta: float) -> void:
 				_hud.set_prompt("Warming by campfire" if _survival.is_near_fire else "", false)
 
 	if _survival.campfire_lit:
-		var f: float = 0.90 + sin(t_now * 11.0) * 0.12
+		var f: float = 0.88 + sin(t_now * 11.5) * 0.14
 		_campfire_flame.scale = Vector3(1.0, f, 1.0)
-		_campfire_light.light_energy = 2.2 + sin(t_now * 9.0) * 0.35
+		if _campfire_flame_inner != null:
+			var fi: float = 0.86 + cos(t_now * 15.0) * 0.16
+			_campfire_flame_inner.scale = Vector3(1.0, fi, 1.0)
+		_campfire_light.light_energy = 2.2 + sin(t_now * 9.5) * 0.38
+		var near_cf: bool = _camera.global_position.distance_squared_to(Vector3(WorldLayout.CAMPFIRE_POS.x, 0.0, WorldLayout.CAMPFIRE_POS.y)) <= 1600.0
+		if _campfire_embers != null: _campfire_embers.emitting = _fx_enabled and near_cf
+		if _campfire_smoke != null: _campfire_smoke.emitting = _fx_enabled and near_cf
 
 	_minimap_tick_timer += raw_delta
 	if _minimap_tick_timer >= 0.05:
@@ -1730,14 +1955,18 @@ func _process(raw_delta: float) -> void:
 		var dbg: Dictionary = _build_debug_diagnostics()
 		var car_pt_s: String = ("(%.1f,%.1f,%.1f)" % [_car.position.x, _car.position.y, _car.position.z]) if _car != null else "NONE"
 		var wx_stats_hud: Dictionary = _weather.get_stats() if _weather != null else {}
+		var sec_stats: Dictionary = _sector_manager.get_stats() if _sector_manager != null else {"loaded_count": 1, "active_count": 1, "near_count": 1, "middle_count": 0, "far_count": 0, "last_load_ms": 0.0}
+		var cur_sec: Vector2i = WorldLayout.world_to_sector(_player.position.x, _player.position.z)
+		if _state_store != null and _car != null:
+			_state_store.update_vehicle_state(_car.position.x, _car.position.z, _car.vehicle_yaw, _car.headlights_on, _car.surface_type)
 		if _weather != null:
 			_hud.set_weather_label(_weather.get_short_label(), _weather.auto_cycle)
-		var text: String = "FPS: %.1f (1%%: %.1f) · %.1fms · %s\nP50/95/99: %.1f / %.1f / %.1f ms\nDraws:%d Objs:%d Mem:%.0fM VRAM:%.0fM\nTrees:%d (L%d/%d/%d) · %s · %s\nScene: %s\nTown:%s(%db/%dm) Car:%s %s\nE4: Ind:%d Frm:%d Brdg:%d Riv:%s\nWx:%s Wet:%.0f%% Rain:%d %s\nPlr:(%.1f,%.1f,%.1f) Map:%s(%d/%.2fms)\n%s · Res%.0f%% · Shd:%s" % [
+		var text: String = "FPS: %.1f (1%%: %.1f) · %.1fms · %s\nP50/95/99: %.1f / %.1f / %.1f ms\nDraws:%d Objs:%d Mem:%.0fM VRAM:%.0fM\nTrees:%d (L%d/%d/%d) · %s · %s\nSec:(%d,%d) Ld:%d/%d N%d/M%d/F%d %.1fms\nTown:%s(%db/%dm) Car:%s %s\nE4: Ind:%d Frm:%d Brdg:%d Riv:%s\nWx:%s Wet:%.0f%% Rain:%d %s\nPlr:(%.1f,%.1f,%.1f) Map:%s(%d/%.2fms)\n%s · Res%.0f%% · Shd:%s" % [
 			float(stats["avg_fps"]), float(stats["low_1pct_fps"]), frame_ms, ("CAR" if _in_vehicle else ("FP" if _is_first_person else "TP")),
 			float(stats["p50_ms"]), float(stats["p95_ms"]), float(stats["p99_ms"]),
 			draws, objs, mem_mib, vram_mib,
 			_lod_visible_trees, _lod0_tree_chunks, _lod1_tree_chunks, _lod2_tree_chunks, _current_zone, mode_str,
-			str(dbg["active_scene"]).get_file(),
+			cur_sec.x, cur_sec.y, int(sec_stats["loaded_count"]), 64, int(sec_stats["near_count"]), int(sec_stats["middle_count"]), int(sec_stats["far_count"]), float(sec_stats["last_load_ms"]),
 			"YES" if bool(dbg["town_instantiated"]) else "NO", int(dbg["town_buildings"]), int(dbg["town_meshes"]),
 			"YES" if bool(dbg["vehicle_instantiated"]) else "NO", car_pt_s,
 			int(dbg["e4_ind_buildings"]), int(dbg["e4_farm_buildings"]), int(dbg["e4_bridges"]), "OK" if bool(dbg["e4_water_ok"]) else "NO",

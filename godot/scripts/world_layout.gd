@@ -1,16 +1,25 @@
 class_name WorldLayout
 extends RefCounted
 
-# Final world architecture target (documented metadata only — E2 expands active sector (0, 0) only)
+# E6 World Sector Architecture: 8 x 8 sectors (64 total), 256 m each = 2,048 m grid
+# Centered 2,000 m x 2,000 m playable boundary inside [-1024, +1024].
+# Origin sector (0, 0) spans [-128, +128] preserving all E1-E5 placements untouched.
 const TARGET_WORLD_SIZE: float = 2000.0
 const TARGET_SECTOR_SIZE: float = 256.0
 const TARGET_SECTOR_GRID: int = 8 # 8 x 8 sectors = 2,048 m grid, centered 2,000 m playable boundary
+const SECTOR_SIZE: float = 256.0
+const SECTOR_HALF: float = 128.0
+const SECTOR_GRID_MIN: int = -4
+const SECTOR_GRID_MAX: int = 3
+const PLAYABLE_HALF: float = 1000.0
+const WORLD_OUTER_HALF: float = 1024.0
+const WORLD_PLAYER_BOUND: float = 996.0
 const ACTIVE_SECTOR: Vector2i = Vector2i(0, 0)
 
 const WORLD_SEED: int = 133742
 const GROUND_SIZE: float = 256.0
 const HALF_WORLD: float = 128.0
-const PLAYER_BOUND: float = 122.0
+const PLAYER_BOUND: float = 122.0 # Legacy origin-sector inner rim constant (preserved for E1-E5 references)
 
 # E2 Wilderness Expansion counts (all instanced via MultiMeshInstance3D)
 const TREE_COUNT: int = 760
@@ -233,10 +242,24 @@ static func sample_height(x: float, z: float) -> float:
 	var north_ridge: float = clampf((-z - 26.0) / 48.0, 0.0, 1.0)
 	h += north_ridge * north_ridge * 4.4
 
-	# Gently lift outer perimeter into natural countryside foothills
+	# Preserve exact E1-E5 origin sector rim inside [-128, +128], then smoothly taper off
+	# across 128..196 m so adjacent E6 sectors connect with zero cliff or seam!
 	var edge_d: float = maxf(absf(x), absf(z))
 	var rim: float = clampf((edge_d - 84.0) / 44.0, 0.0, 1.0)
-	h += rim * rim * 6.8
+	var rim_fade_out: float = 1.0 - clampf((edge_d - 128.0) / 68.0, 0.0, 1.0)
+	rim_fade_out = rim_fade_out * rim_fade_out * (3.0 - 2.0 * rim_fade_out)
+	h += rim * rim * 6.8 * rim_fade_out
+
+	# Extra broad macro countryside relief only in outer streamed sectors (zero change inside +-128 m)
+	if edge_d > 128.0:
+		var outer_w: float = clampf((edge_d - 128.0) / 96.0, 0.0, 1.0)
+		outer_w = outer_w * outer_w * (3.0 - 2.0 * outer_w)
+		var macro_hill: float = sin(x * 0.0085 + 0.9) * cos(z * 0.0078 - 0.4) * 7.8
+		macro_hill += sin((x - z) * 0.0052 + 1.3) * 4.2
+		h += macro_hill * outer_w
+		# Gentle outer 2 km playable border foothills framing the 2,000 m x 2,000 m core
+		var world_rim: float = clampf((edge_d - 920.0) / 104.0, 0.0, 1.0)
+		h += world_rim * world_rim * 18.0
 
 	# Keep road subtly banked/flat across terrain swells
 	var base_elev: float = maxf(0.0, (h + 1.85) * pad_blend)
@@ -448,6 +471,15 @@ static func woodland_density(x: float, z: float) -> float:
 	var edge_forest: float = clampf((maxf(absf(x), absf(z)) - 68.0) / 48.0, 0.0, 1.0) * 0.55
 	var density: float = clampf(0.18 + grove_w * 0.72 + (breakup - 0.5) * 0.24 + edge_forest, 0.0, 1.0)
 
+	# E6 outer sector macro biome modulation so surrounding 2 km countryside feels varied
+	var edge_d: float = maxf(absf(x), absf(z))
+	if edge_d > 128.0:
+		var blend_out: float = clampf((edge_d - 128.0) / 64.0, 0.0, 1.0)
+		var macro_bio: float = 0.5 + 0.5 * sin(x * 0.0072 + 0.5) * cos(z * 0.0068 - 0.9)
+		var detail_bio: float = 0.5 + 0.5 * sin(x * 0.021 - z * 0.017 + 1.4)
+		var outer_d: float = clampf(0.14 + macro_bio * 0.62 + (detail_bio - 0.5) * 0.30, 0.06, 0.94)
+		density = lerpf(density, outer_d, blend_out)
+
 	# Carve natural small sunlit glades between clusters
 	for cl in GLADE_CLEARINGS:
 		var gd: float = p.distance_to(Vector2(cl.x, cl.y))
@@ -505,8 +537,8 @@ static func sample_surface_type(x: float, z: float) -> String:
 	return "grass"
 
 static func find_nearest_road_point(pos: Vector2) -> Dictionary:
-	## Returns nearest clear main-road, town cross-street, depot spur, or farm lane point for car recovery.
-	var cx: float = clampf(pos.x, -110.0, 110.0)
+	## Returns nearest clear main-road (across full 2 km E-W corridor), town cross-street, depot spur, or farm lane point.
+	var cx: float = clampf(pos.x, -WORLD_PLAYER_BOUND + 6.0, WORLD_PLAYER_BOUND - 6.0)
 	var main_pt := Vector2(cx, road_center_z(cx))
 	var best_pt: Vector2 = main_pt
 	var best_yaw: float = PI * 0.5
@@ -580,6 +612,42 @@ static func detail_chunk_index_for(x: float, z: float) -> int:
 	var cx: int = clampi(int((x + HALF_WORLD) / DETAIL_CHUNK_SIZE), 0, DETAIL_CHUNK_GRID - 1)
 	var cz: int = clampi(int((z + HALF_WORLD) / DETAIL_CHUNK_SIZE), 0, DETAIL_CHUNK_GRID - 1)
 	return cz * DETAIL_CHUNK_GRID + cx
+
+static func world_to_sector(x: float, z: float) -> Vector2i:
+	## Origin (0,0) covers [-128, +128]; 8x8 grid spans [-4..3, -4..3] = [-1024, +1024].
+	var sx: int = clampi(int(floor((x + SECTOR_HALF) / SECTOR_SIZE)), SECTOR_GRID_MIN, SECTOR_GRID_MAX)
+	var sz: int = clampi(int(floor((z + SECTOR_HALF) / SECTOR_SIZE)), SECTOR_GRID_MIN, SECTOR_GRID_MAX)
+	return Vector2i(sx, sz)
+
+static func is_valid_sector(c: Vector2i) -> bool:
+	return c.x >= SECTOR_GRID_MIN and c.x <= SECTOR_GRID_MAX and c.y >= SECTOR_GRID_MIN and c.y <= SECTOR_GRID_MAX
+
+static func sector_id(c: Vector2i) -> String:
+	return "sec_%d_%d" % [c.x, c.y]
+
+static func sector_center(c: Vector2i) -> Vector2:
+	return Vector2(float(c.x) * SECTOR_SIZE, float(c.y) * SECTOR_SIZE)
+
+static func sector_bounds(c: Vector2i) -> Rect2:
+	var ctr: Vector2 = sector_center(c)
+	return Rect2(ctr.x - SECTOR_HALF, ctr.y - SECTOR_HALF, SECTOR_SIZE, SECTOR_SIZE)
+
+static func sector_biome(sx: int, sz: int) -> String:
+	if sx == 0 and sz == 0:
+		return "origin_hub"
+	if sz == 0:
+		return "highway_corridor"
+	if sx == 0:
+		return "river_valley"
+	var h: int = SeededRng.hash_sector_seed(WORLD_SEED, sx, sz)
+	var pick: int = h % 4
+	if pick == 0:
+		return "dense_forest"
+	if pick == 1:
+		return "countryside"
+	if pick == 2:
+		return "woodland"
+	return "highland_scrub"
 
 static func _cell_coords(x: float, z: float) -> Vector2i:
 	var cx: int = clampi(int((x + HALF_WORLD) / COLLISION_CELL_SIZE), 0, COLLISION_GRID - 1)
@@ -1097,92 +1165,113 @@ func _generate_world() -> void:
 			"type": p_type, "collected": false
 		})
 
-func resolve_player_collision(pos: Vector2) -> Vector2:
-	var p := Vector2(clampf(pos.x, -PLAYER_BOUND, PLAYER_BOUND), clampf(pos.y, -PLAYER_BOUND, PLAYER_BOUND))
+func resolve_player_collision(pos: Vector2, extra_colliders: Array = []) -> Vector2:
+	var p := Vector2(clampf(pos.x, -WORLD_PLAYER_BOUND, WORLD_PLAYER_BOUND), clampf(pos.y, -WORLD_PLAYER_BOUND, WORLD_PLAYER_BOUND))
 
-	for box in wall_boxes:
-		var cx: float = float(box["cx"])
-		var cz: float = float(box["cz"])
-		var hx: float = float(box["hx"])
-		var hz: float = float(box["hz"])
-		var closest_x: float = clampf(p.x, cx - hx, cx + hx)
-		var closest_z: float = clampf(p.y, cz - hz, cz + hz)
-		var dx: float = p.x - closest_x
-		var dz: float = p.y - closest_z
-		var dist_sq: float = dx * dx + dz * dz
-		if dist_sq < PLAYER_RADIUS * PLAYER_RADIUS:
-			var dist: float = sqrt(maxf(dist_sq, 0.000001))
-			if dist_sq < 0.000001:
-				var pen_x: float = hx - absf(p.x - cx)
-				var pen_z: float = hz - absf(p.y - cz)
-				if pen_x < pen_z:
-					p.x += (PLAYER_RADIUS + pen_x) * (1.0 if p.x >= cx else -1.0)
+	if absf(p.x) <= HALF_WORLD + 2.0 and absf(p.y) <= HALF_WORLD + 2.0:
+		for box in wall_boxes:
+			var cx: float = float(box["cx"])
+			var cz: float = float(box["cz"])
+			var hx: float = float(box["hx"])
+			var hz: float = float(box["hz"])
+			var closest_x: float = clampf(p.x, cx - hx, cx + hx)
+			var closest_z: float = clampf(p.y, cz - hz, cz + hz)
+			var dx: float = p.x - closest_x
+			var dz: float = p.y - closest_z
+			var dist_sq: float = dx * dx + dz * dz
+			if dist_sq < PLAYER_RADIUS * PLAYER_RADIUS:
+				var dist: float = sqrt(maxf(dist_sq, 0.000001))
+				if dist_sq < 0.000001:
+					var pen_x: float = hx - absf(p.x - cx)
+					var pen_z: float = hz - absf(p.y - cz)
+					if pen_x < pen_z:
+						p.x += (PLAYER_RADIUS + pen_x) * (1.0 if p.x >= cx else -1.0)
+					else:
+						p.y += (PLAYER_RADIUS + pen_z) * (1.0 if p.y >= cz else -1.0)
 				else:
-					p.y += (PLAYER_RADIUS + pen_z) * (1.0 if p.y >= cz else -1.0)
-			else:
-				var push: float = PLAYER_RADIUS - dist
-				p.x += (dx / dist) * push
-				p.y += (dz / dist) * push
+					var push: float = PLAYER_RADIUS - dist
+					p.x += (dx / dist) * push
+					p.y += (dz / dist) * push
 
-	var cell: Vector2i = _cell_coords(p.x, p.y)
-	for dz in range(-1, 2):
-		var nz: int = cell.y + dz
-		if nz < 0 or nz >= COLLISION_GRID:
-			continue
-		for dx in range(-1, 2):
-			var nx: int = cell.x + dx
-			if nx < 0 or nx >= COLLISION_GRID:
+		var cell: Vector2i = _cell_coords(p.x, p.y)
+		for dz in range(-1, 2):
+			var nz: int = cell.y + dz
+			if nz < 0 or nz >= COLLISION_GRID:
 				continue
-			var bucket: Array = _collision_cells[nz * COLLISION_GRID + nx]
-			for item in bucket:
-				var min_d: float = PLAYER_RADIUS + float(item["r"])
-				var ox: float = p.x - float(item["x"])
-				var oz: float = p.y - float(item["z"])
-				var dist_sq: float = ox * ox + oz * oz
-				if dist_sq < min_d * min_d and dist_sq > 0.000001:
-					var dist: float = sqrt(dist_sq)
-					var push: float = min_d - dist
-					p.x += (ox / dist) * push
-					p.y += (oz / dist) * push
+			for dx in range(-1, 2):
+				var nx: int = cell.x + dx
+				if nx < 0 or nx >= COLLISION_GRID:
+					continue
+				var bucket: Array = _collision_cells[nz * COLLISION_GRID + nx]
+				for item in bucket:
+					var min_d: float = PLAYER_RADIUS + float(item["r"])
+					var ox: float = p.x - float(item["x"])
+					var oz: float = p.y - float(item["z"])
+					var dist_sq: float = ox * ox + oz * oz
+					if dist_sq < min_d * min_d and dist_sq > 0.000001:
+						var dist: float = sqrt(dist_sq)
+						var push: float = min_d - dist
+						p.x += (ox / dist) * push
+						p.y += (oz / dist) * push
+
+	# Streamed outer-sector colliders (trees, rocks, roadside ruins)
+	for item in extra_colliders:
+		var min_d: float = PLAYER_RADIUS + float(item["r"])
+		var ox: float = p.x - float(item["x"])
+		var oz: float = p.y - float(item["z"])
+		var dist_sq: float = ox * ox + oz * oz
+		if dist_sq < min_d * min_d and dist_sq > 0.000001:
+			var dist: float = sqrt(dist_sq)
+			var push: float = min_d - dist
+			p.x += (ox / dist) * push
+			p.y += (oz / dist) * push
 
 	return p
 
-func is_point_blocked(pos: Vector2, radius: float = 0.45) -> bool:
-	if absf(pos.x) > PLAYER_BOUND or absf(pos.y) > PLAYER_BOUND:
+func is_point_blocked(pos: Vector2, radius: float = 0.45, extra_colliders: Array = []) -> bool:
+	if absf(pos.x) > WORLD_PLAYER_BOUND or absf(pos.y) > WORLD_PLAYER_BOUND:
 		return true
-	for box in wall_boxes:
-		var cx: float = float(box["cx"])
-		var cz: float = float(box["cz"])
-		var hx: float = float(box["hx"])
-		var hz: float = float(box["hz"])
-		var closest_x: float = clampf(pos.x, cx - hx, cx + hx)
-		var closest_z: float = clampf(pos.y, cz - hz, cz + hz)
-		var dx: float = pos.x - closest_x
-		var dz: float = pos.y - closest_z
-		if dx * dx + dz * dz < radius * radius:
-			return true
-	var cell: Vector2i = _cell_coords(pos.x, pos.y)
-	for dz in range(-1, 2):
-		var nz: int = cell.y + dz
-		if nz < 0 or nz >= COLLISION_GRID:
-			continue
-		for dx in range(-1, 2):
-			var nx: int = cell.x + dx
-			if nx < 0 or nx >= COLLISION_GRID:
+	if absf(pos.x) <= HALF_WORLD + 2.0 and absf(pos.y) <= HALF_WORLD + 2.0:
+		for box in wall_boxes:
+			var cx: float = float(box["cx"])
+			var cz: float = float(box["cz"])
+			var hx: float = float(box["hx"])
+			var hz: float = float(box["hz"])
+			var closest_x: float = clampf(pos.x, cx - hx, cx + hx)
+			var closest_z: float = clampf(pos.y, cz - hz, cz + hz)
+			var dx: float = pos.x - closest_x
+			var dz: float = pos.y - closest_z
+			if dx * dx + dz * dz < radius * radius:
+				return true
+		var cell: Vector2i = _cell_coords(pos.x, pos.y)
+		for dz in range(-1, 2):
+			var nz: int = cell.y + dz
+			if nz < 0 or nz >= COLLISION_GRID:
 				continue
-			for item in _collision_cells[nz * COLLISION_GRID + nx]:
-				var min_d: float = radius + float(item["r"])
-				var ox: float = pos.x - float(item["x"])
-				var oz: float = pos.y - float(item["z"])
-				if ox * ox + oz * oz < min_d * min_d:
-					return true
+			for dx in range(-1, 2):
+				var nx: int = cell.x + dx
+				if nx < 0 or nx >= COLLISION_GRID:
+					continue
+				for item in _collision_cells[nz * COLLISION_GRID + nx]:
+					var min_d: float = radius + float(item["r"])
+					var ox: float = pos.x - float(item["x"])
+					var oz: float = pos.y - float(item["z"])
+					if ox * ox + oz * oz < min_d * min_d:
+						return true
+	for item in extra_colliders:
+		var min_d: float = radius + float(item["r"])
+		var ox: float = pos.x - float(item["x"])
+		var oz: float = pos.y - float(item["z"])
+		if ox * ox + oz * oz < min_d * min_d:
+			return true
 	return false
 
-func resolve_vehicle_collision(pos: Vector2, yaw: float, vel_xz: Vector2) -> Dictionary:
-	## Stable 6-circle chassis collision proxy against all walls, town props, trees, rocks, logs & stumps.
-	var p := Vector2(clampf(pos.x, -PLAYER_BOUND + 2.2, PLAYER_BOUND - 2.2), clampf(pos.y, -PLAYER_BOUND + 2.2, PLAYER_BOUND - 2.2))
+func resolve_vehicle_collision(pos: Vector2, yaw: float, vel_xz: Vector2, extra_colliders: Array = []) -> Dictionary:
+	## Stable 6-circle chassis collision proxy against origin walls/props & streamed outer-sector colliders.
+	var p := Vector2(clampf(pos.x, -WORLD_PLAYER_BOUND + 2.2, WORLD_PLAYER_BOUND - 2.2), clampf(pos.y, -WORLD_PLAYER_BOUND + 2.2, WORLD_PLAYER_BOUND - 2.2))
 	var v := vel_xz
 	var hit: bool = false
+	var in_origin: bool = absf(p.x) <= HALF_WORLD + 4.0 and absf(p.y) <= HALF_WORLD + 4.0
 	var fwd := Vector2(-sin(yaw), -cos(yaw))
 	var right := Vector2(cos(yaw), -sin(yaw))
 	var sample_offsets: Array[Vector2] = [
@@ -1197,65 +1286,80 @@ func resolve_vehicle_collision(pos: Vector2, yaw: float, vel_xz: Vector2) -> Dic
 	for _pass in range(2):
 		for off in sample_offsets:
 			var pt: Vector2 = p + off
-			# Wall AABBs (shelter + all town buildings + interior walls)
-			for box in wall_boxes:
-				var cx: float = float(box["cx"])
-				var cz: float = float(box["cz"])
-				var hx: float = float(box["hx"])
-				var hz: float = float(box["hz"])
-				var closest_x: float = clampf(pt.x, cx - hx, cx + hx)
-				var closest_z: float = clampf(pt.y, cz - hz, cz + hz)
-				var dx: float = pt.x - closest_x
-				var dz: float = pt.y - closest_z
-				var d2: float = dx * dx + dz * dz
-				if d2 < probe_r * probe_r:
-					var n := Vector2.ZERO
-					var push: float = 0.0
-					if d2 < 0.000001:
-						var px_pen: float = hx - absf(pt.x - cx)
-						var pz_pen: float = hz - absf(pt.y - cz)
-						if px_pen < pz_pen:
-							n = Vector2(1.0 if pt.x >= cx else -1.0, 0.0)
-							push = probe_r + px_pen
+			if in_origin:
+				# Wall AABBs (shelter + all town/industrial/farm buildings + interior walls)
+				for box in wall_boxes:
+					var cx: float = float(box["cx"])
+					var cz: float = float(box["cz"])
+					var hx: float = float(box["hx"])
+					var hz: float = float(box["hz"])
+					var closest_x: float = clampf(pt.x, cx - hx, cx + hx)
+					var closest_z: float = clampf(pt.y, cz - hz, cz + hz)
+					var dx: float = pt.x - closest_x
+					var dz: float = pt.y - closest_z
+					var d2: float = dx * dx + dz * dz
+					if d2 < probe_r * probe_r:
+						var n := Vector2.ZERO
+						var push: float = 0.0
+						if d2 < 0.000001:
+							var px_pen: float = hx - absf(pt.x - cx)
+							var pz_pen: float = hz - absf(pt.y - cz)
+							if px_pen < pz_pen:
+								n = Vector2(1.0 if pt.x >= cx else -1.0, 0.0)
+								push = probe_r + px_pen
+							else:
+								n = Vector2(0.0, 1.0 if pt.y >= cz else -1.0)
+								push = probe_r + pz_pen
 						else:
-							n = Vector2(0.0, 1.0 if pt.y >= cz else -1.0)
-							push = probe_r + pz_pen
-					else:
-						var d: float = sqrt(d2)
-						n = Vector2(dx / d, dz / d)
-						push = probe_r - d
-					p += n * push
+							var d: float = sqrt(d2)
+							n = Vector2(dx / d, dz / d)
+							push = probe_r - d
+						p += n * push
+						var vn: float = v.dot(n)
+						if vn < 0.0:
+							v -= n * (vn * 1.25)
+							v *= 0.86
+						hit = true
+				# Origin prop/tree/rock/pole/wreck circle colliders
+				var cell: Vector2i = _cell_coords(pt.x, pt.y)
+				for dz in range(-1, 2):
+					var nz: int = cell.y + dz
+					if nz < 0 or nz >= COLLISION_GRID:
+						continue
+					for dx in range(-1, 2):
+						var nx: int = cell.x + dx
+						if nx < 0 or nx >= COLLISION_GRID:
+							continue
+						for item in _collision_cells[nz * COLLISION_GRID + nx]:
+							var ir: float = float(item["r"])
+							var min_d: float = probe_r + ir
+							var ox: float = pt.x - float(item["x"])
+							var oz: float = pt.y - float(item["z"])
+							var d2: float = ox * ox + oz * oz
+							if d2 < min_d * min_d and d2 > 0.000001:
+								var d: float = sqrt(d2)
+								var n := Vector2(ox / d, oz / d)
+								p += n * (min_d - d)
+								var vn: float = v.dot(n)
+								if vn < 0.0:
+									v -= n * (vn * 1.22)
+									v *= 0.84
+								hit = true
+			# Streamed outer-sector colliders
+			for item in extra_colliders:
+				var min_d: float = probe_r + float(item["r"])
+				var ox: float = pt.x - float(item["x"])
+				var oz: float = pt.y - float(item["z"])
+				var d2: float = ox * ox + oz * oz
+				if d2 < min_d * min_d and d2 > 0.000001:
+					var d: float = sqrt(d2)
+					var n := Vector2(ox / d, oz / d)
+					p += n * (min_d - d)
 					var vn: float = v.dot(n)
 					if vn < 0.0:
-						v -= n * (vn * 1.25)
-						v *= 0.86
+						v -= n * (vn * 1.22)
+						v *= 0.84
 					hit = true
-			# Prop/tree/rock/pole/wreck circle colliders
-			var cell: Vector2i = _cell_coords(pt.x, pt.y)
-			for dz in range(-1, 2):
-				var nz: int = cell.y + dz
-				if nz < 0 or nz >= COLLISION_GRID:
-					continue
-				for dx in range(-1, 2):
-					var nx: int = cell.x + dx
-					if nx < 0 or nx >= COLLISION_GRID:
-						continue
-					for item in _collision_cells[nz * COLLISION_GRID + nx]:
-						var ir: float = float(item["r"])
-						# Ignore tiny saplings/bushes slightly so grass/brush feels natural? Keep solid trunks & boulders!
-						var min_d: float = probe_r + ir
-						var ox: float = pt.x - float(item["x"])
-						var oz: float = pt.y - float(item["z"])
-						var d2: float = ox * ox + oz * oz
-						if d2 < min_d * min_d and d2 > 0.000001:
-							var d: float = sqrt(d2)
-							var n := Vector2(ox / d, oz / d)
-							p += n * (min_d - d)
-							var vn: float = v.dot(n)
-							if vn < 0.0:
-								v -= n * (vn * 1.22)
-								v *= 0.84
-							hit = true
 	return {"pos": p, "vel": v, "hit": hit}
 
 func clamp_camera_pos(focus: Vector3, desired: Vector3) -> Vector3:
@@ -1273,24 +1377,25 @@ func clamp_camera_pos(focus: Vector3, desired: Vector3) -> Vector3:
 			if probe.x <= min_x + 0.25 or probe.x >= max_x - 0.25 or probe.z <= min_z + 0.25 or probe.z >= max_z - 0.25 or probe.y >= 3.35:
 				result = focus.lerp(desired, maxf(0.15, t - 0.12))
 				break
-	var cell: Vector2i = _cell_coords(result.x, result.z)
-	for dz in range(-1, 2):
-		var nz: int = cell.y + dz
-		if nz < 0 or nz >= COLLISION_GRID:
-			continue
-		for dx in range(-1, 2):
-			var nx: int = cell.x + dx
-			if nx < 0 or nx >= COLLISION_GRID:
+	if absf(result.x) <= HALF_WORLD + 2.0 and absf(result.z) <= HALF_WORLD + 2.0:
+		var cell: Vector2i = _cell_coords(result.x, result.z)
+		for dz in range(-1, 2):
+			var nz: int = cell.y + dz
+			if nz < 0 or nz >= COLLISION_GRID:
 				continue
-			var bucket: Array = _collision_cells[nz * COLLISION_GRID + nx]
-			for item in bucket:
-				var rad: float = float(item["r"]) + 0.35
-				var ox: float = result.x - float(item["x"])
-				var oz: float = result.z - float(item["z"])
-				var d2: float = ox * ox + oz * oz
-				if d2 < rad * rad and result.y < sample_height(float(item["x"]), float(item["z"])) + 2.2:
-					result.x = float(item["x"]) + (ox / maxf(sqrt(d2), 0.001)) * rad
-					result.z = float(item["z"]) + (oz / maxf(sqrt(d2), 0.001)) * rad
+			for dx in range(-1, 2):
+				var nx: int = cell.x + dx
+				if nx < 0 or nx >= COLLISION_GRID:
+					continue
+				var bucket: Array = _collision_cells[nz * COLLISION_GRID + nx]
+				for item in bucket:
+					var rad: float = float(item["r"]) + 0.35
+					var ox: float = result.x - float(item["x"])
+					var oz: float = result.z - float(item["z"])
+					var d2: float = ox * ox + oz * oz
+					if d2 < rad * rad and result.y < sample_height(float(item["x"]), float(item["z"])) + 2.2:
+						result.x = float(item["x"]) + (ox / maxf(sqrt(d2), 0.001)) * rad
+						result.z = float(item["z"]) + (oz / maxf(sqrt(d2), 0.001)) * rad
 	var ground_y: float = sample_support_height(result.x, result.z) + 0.45
 	if result.y < ground_y:
 		result.y = ground_y

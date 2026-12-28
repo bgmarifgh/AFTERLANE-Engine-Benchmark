@@ -28,3 +28,13 @@ func next_float() -> float:
 
 func range_float(min_val: float, max_val: float) -> float:
 	return min_val + (max_val - min_val) * next_float()
+
+static func hash_sector_seed(world_seed: int, sx: int, sz: int) -> int:
+	## Deterministic 32-bit sector seed independent of load/unload order.
+	var h: int = (world_seed ^ 0x9E3779B9) & 0xFFFFFFFF
+	h = imul32(h ^ ((sx + 1024) & 0xFFFFFFFF), 0x85EBCA6B)
+	h = h ^ (h >> 13)
+	h = imul32(h ^ ((sz + 1024) & 0xFFFFFFFF), 0xC2B2AE35)
+	h = h ^ (h >> 16)
+	return h & 0xFFFFFFFF
+

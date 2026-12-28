@@ -7,7 +7,9 @@ extends Control
 ## Renders crisp rotating circular map via 1 canvas shader quad + Control._draw() markers.
 
 const MAP_TEX_SIZE: int = 256
-const ZOOM_RADII: Array[float] = [34.0, 56.0, 88.0, 128.0] # Displayed world radius in meters
+const ATLAS_TILE_PX: int = 64
+const ATLAS_SIZE_PX: int = ATLAS_TILE_PX * WorldLayout.TARGET_SECTOR_GRID # 512x512 = 1.0 MiB RGBA8
+const ZOOM_RADII: Array[float] = [34.0, 56.0, 88.0, 148.0, 256.0] # Supports sector-scale zoom in E6
 const DEFAULT_ZOOM_IDX: int = 1
 const DISCOVERY_RADIUS: float = 16.0
 
@@ -17,9 +19,13 @@ var heading_up: bool = false # false = North-up, true = player/car heading-up
 var last_draw_usec: int = 0
 var marker_count: int = 0
 var discovered_count: int = 0
+var revealed_sector_count: int = 1
 
 var _layout: WorldLayout
 var _base_tex: ImageTexture
+var _atlas_img: Image
+var _atlas_tex: ImageTexture
+var _revealed_sectors: Dictionary = {} # "sec_x_z" -> bool
 var _map_rect: ColorRect
 var _map_mat: ShaderMaterial
 
@@ -36,8 +42,9 @@ var _buildings: Array[Dictionary] = []
 const CIRCLE_MAP_SHADER: String = """
 shader_type canvas_item;
 uniform sampler2D map_tex : filter_linear, repeat_disable;
-uniform vec2 center_uv = vec2(0.5, 0.5);
-uniform float uv_radius = 0.25;
+uniform sampler2D atlas_tex : filter_linear, repeat_disable;
+uniform vec2 center_world = vec2(0.0, 0.0);
+uniform float radius_m = 56.0;
 uniform float rot_rad = 0.0;
 
 void fragment() {
@@ -49,10 +56,14 @@ void fragment() {
 	float cs = cos(rot_rad);
 	float sn = sin(rot_rad);
 	vec2 rot_d = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
-	vec2 suv = center_uv + rot_d * (uv_radius * 2.0);
-	vec4 col = vec4(0.05, 0.07, 0.06, 1.0);
-	if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) {
-		col = texture(map_tex, suv);
+	vec2 wxz = center_world + rot_d * (radius_m * 2.0);
+	vec4 col = vec4(0.05, 0.065, 0.06, 1.0);
+	if (abs(wxz.x) <= 128.0 && abs(wxz.y) <= 128.0) {
+		vec2 ouv = (wxz + vec2(128.0)) / 256.0;
+		col = texture(map_tex, ouv);
+	} else if (abs(wxz.x) <= 1024.0 && abs(wxz.y) <= 1024.0) {
+		vec2 auv = (wxz + vec2(1024.0)) / 2048.0;
+		col = texture(atlas_tex, auv);
 	}
 	// Subtle tactical radial vignette inside bezel
 	float vig = smoothstep(0.36, 0.495, r);
@@ -71,9 +82,10 @@ func setup(world_layout: WorldLayout, size_px: float = 148.0) -> void:
 	size = Vector2(size_px, size_px)
 	_buildings = _layout.buildings_meta.duplicate(true)
 	_build_base_texture()
+	_init_world_atlas()
 	_build_map_quad()
 	_init_locations()
-	is_initialized = _base_tex != null
+	is_initialized = _base_tex != null and _atlas_tex != null
 	_update_shader_params()
 	queue_redraw()
 
@@ -153,14 +165,72 @@ func _build_base_texture() -> void:
 
 			col = Color(col.r * shade, col.g * shade, col.b * shade, 1.0)
 
-			# Playable sector boundary subtle dashed frame (+/-122 m)
-			if absf(absf(wx) - WorldLayout.PLAYER_BOUND) < 1.2 or absf(absf(wz) - WorldLayout.PLAYER_BOUND) < 1.2:
+			# Subtle origin sector frame (+/-128 m)
+			if absf(absf(wx) - WorldLayout.SECTOR_HALF) < 1.2 or absf(absf(wz) - WorldLayout.SECTOR_HALF) < 1.2:
 				if ((px + py) / 4) % 2 == 0:
-					col = Color(0.76, 0.54, 0.24, 1.0)
+					col = Color(0.68, 0.54, 0.28, 1.0)
 
 			img.set_pixel(px, py, col)
 
 	_base_tex = ImageTexture.create_from_image(img)
+
+func _init_world_atlas() -> void:
+	## Allocates ONE 512x512 RGBA8 fog-of-war atlas covering the 8x8 (2,048 m x 2,048 m) grid.
+	## Outer sectors remain dark unexplored fog until reveal_sector() is called upon loading/visiting!
+	_atlas_img = Image.create(ATLAS_SIZE_PX, ATLAS_SIZE_PX, false, Image.FORMAT_RGBA8)
+	_atlas_img.fill(Color(0.055, 0.068, 0.062, 1.0))
+	for gx in range(ATLAS_SIZE_PX):
+		if gx % ATLAS_TILE_PX == 0:
+			for gy in range(0, ATLAS_SIZE_PX, 2):
+				_atlas_img.set_pixel(gx, gy, Color(0.14, 0.17, 0.15, 1.0))
+	for gy in range(ATLAS_SIZE_PX):
+		if gy % ATLAS_TILE_PX == 0:
+			for gx in range(0, ATLAS_SIZE_PX, 2):
+				_atlas_img.set_pixel(gx, gy, Color(0.14, 0.17, 0.15, 1.0))
+	_revealed_sectors.clear()
+	_revealed_sectors[WorldLayout.sector_id(Vector2i(0, 0))] = true
+	revealed_sector_count = 1
+	_atlas_tex = ImageTexture.create_from_image(_atlas_img)
+
+func reveal_sector(coord: Vector2i) -> void:
+	## Lazily bakes a 64x64 pixel tile for a newly loaded/visited sector and updates atlas GPU texture.
+	if _atlas_img == null or _atlas_tex == null or not WorldLayout.is_valid_sector(coord):
+		return
+	var sid: String = WorldLayout.sector_id(coord)
+	if _revealed_sectors.has(sid) or coord == Vector2i(0, 0):
+		return
+	var col_idx: int = coord.x - WorldLayout.SECTOR_GRID_MIN # 0..7
+	var row_idx: int = coord.y - WorldLayout.SECTOR_GRID_MIN # 0..7
+	var ox: int = col_idx * ATLAS_TILE_PX
+	var oy: int = row_idx * ATLAS_TILE_PX
+	var ctr: Vector2 = WorldLayout.sector_center(coord)
+	var half: float = WorldLayout.SECTOR_HALF
+	var step: float = WorldLayout.SECTOR_SIZE / float(ATLAS_TILE_PX) # 4.0 m/px
+
+	for py in range(ATLAS_TILE_PX):
+		var wz: float = ctr.y - half + (float(py) + 0.5) * step
+		for px in range(ATLAS_TILE_PX):
+			var wx: float = ctr.x - half + (float(px) + 0.5) * step
+			var h: float = WorldLayout.sample_height(wx, wz)
+			var fd: float = WorldLayout.woodland_density(wx, wz)
+			var rw: float = WorldLayout.road_factor(wx, wz)
+			var in_river: bool = (coord.x == 0) and WorldLayout.is_in_river(wx, wz, 0.0)
+			var col := Color(0.18, 0.24, 0.16)
+			col = col.lerp(Color(0.25, 0.26, 0.20), clampf(h / 16.0, 0.0, 0.6))
+			col = col.lerp(Color(0.09, 0.15, 0.10), clampf(fd * 0.88, 0.0, 0.88))
+			if in_river:
+				col = Color(0.15, 0.33, 0.44)
+			elif rw > 0.10:
+				col = col.lerp(Color(0.50, 0.43, 0.33), clampf(rw * 0.95, 0.0, 0.95))
+			# Subtle playable outer border line (+/-1000 m)
+			if absf(absf(wx) - WorldLayout.PLAYABLE_HALF) < 3.0 or absf(absf(wz) - WorldLayout.PLAYABLE_HALF) < 3.0:
+				col = Color(0.76, 0.54, 0.24, 1.0)
+			_atlas_img.set_pixel(ox + px, oy + py, col)
+
+	_atlas_tex.update(_atlas_img)
+	_revealed_sectors[sid] = true
+	revealed_sector_count = _revealed_sectors.size()
+	_redraw_all()
 
 func _build_map_quad() -> void:
 	if _map_rect != null:
@@ -170,6 +240,7 @@ func _build_map_quad() -> void:
 	_map_mat = ShaderMaterial.new()
 	_map_mat.shader = sh
 	_map_mat.set_shader_parameter("map_tex", _base_tex)
+	_map_mat.set_shader_parameter("atlas_tex", _atlas_tex)
 
 	_map_rect = ColorRect.new()
 	_map_rect.color = Color.WHITE
@@ -320,12 +391,8 @@ func _update_shader_params() -> void:
 	if _map_mat == null:
 		return
 	var focus: Vector2 = _car_pos if _in_vehicle else _player_pos
-	var half: float = WorldLayout.HALF_WORLD
-	var cu: float = (focus.x + half) / WorldLayout.GROUND_SIZE
-	var cv: float = (focus.y + half) / WorldLayout.GROUND_SIZE
-	var uv_r: float = get_zoom_radius_m() / WorldLayout.GROUND_SIZE
-	_map_mat.set_shader_parameter("center_uv", Vector2(cu, cv))
-	_map_mat.set_shader_parameter("uv_radius", uv_r)
+	_map_mat.set_shader_parameter("center_world", focus)
+	_map_mat.set_shader_parameter("radius_m", get_zoom_radius_m())
 	_map_mat.set_shader_parameter("rot_rad", _get_map_rotation())
 
 func _redraw_all() -> void:
@@ -394,7 +461,10 @@ class _MinimapOverlay:
 			var clamped: bool = bool(info["clamped"])
 			var disc: bool = bool(loc["discovered"])
 			if kind == "campfire":
+				var pulse: float = 0.85 + 0.25 * sin(float(Time.get_ticks_msec()) * 0.008)
 				var fc := Color(1.0, 0.62, 0.16, 0.96) if owner_map._campfire_lit else Color(0.85, 0.42, 0.24, 0.72)
+				if owner_map._campfire_lit and not clamped:
+					draw_circle(pt, 5.4 * pulse, Color(1.0, 0.52, 0.12, 0.28))
 				draw_circle(pt, 3.6 if not clamped else 2.8, fc)
 			elif kind == "town":
 				draw_arc(pt, 5.2 if not clamped else 3.8, 0.0, TAU, 16, Color(0.96, 0.82, 0.40, 0.90 if disc else 0.58), 1.4, true)
@@ -413,16 +483,23 @@ class _MinimapOverlay:
 		var car_info: Dictionary = owner_map._world_to_map_px(owner_map._car_pos, center, map_r)
 		var cpt: Vector2 = car_info["pt"]
 		var c_clamped: bool = bool(car_info["clamped"])
-		var car_col := Color(0.28, 0.88, 0.96, 1.0) if not c_clamped else Color(0.28, 0.88, 0.96, 0.88)
+		var car_col := Color(0.32, 0.88, 0.96, 1.0) if not c_clamped else Color(0.32, 0.88, 0.96, 0.88)
 		var c_dir_ang: float = -owner_map._car_yaw - rot
 		var c_fwd := Vector2(-sin(-c_dir_ang), -cos(-c_dir_ang))
 		var c_right := Vector2(c_fwd.y, -c_fwd.x)
+		if owner_map._in_vehicle and not c_clamped:
+			var cone := PackedVector2Array([
+				cpt + c_fwd * 4.0,
+				cpt + c_fwd * 15.0 + c_right * 5.8,
+				cpt + c_fwd * 15.0 - c_right * 5.8
+			])
+			draw_colored_polygon(cone, Color(1.0, 0.92, 0.68, 0.16))
 		var car_poly := PackedVector2Array([
-			cpt + c_fwd * 5.2,
-			cpt + c_right * 3.4 - c_fwd * 2.4,
-			cpt - c_right * 3.4 - c_fwd * 2.4
+			cpt + c_fwd * 5.4,
+			cpt + c_right * 3.5 - c_fwd * 2.5,
+			cpt - c_right * 3.5 - c_fwd * 2.5
 		])
-		draw_circle(cpt, 5.0, Color(0.05, 0.12, 0.15, 0.88))
+		draw_circle(cpt, 5.2, Color(0.04, 0.10, 0.14, 0.88))
 		draw_colored_polygon(car_poly, car_col)
 
 		# Player directional arrow at center (points straight UP in Heading-Up mode!)
@@ -435,29 +512,31 @@ class _MinimapOverlay:
 			center - fwd * 2.2,
 			center - right * 4.8 - fwd * 4.8
 		])
-		draw_colored_polygon(arrow, Color(0.98, 0.96, 0.88, 1.0))
-		draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Color(0.08, 0.09, 0.10, 0.92), 1.3, true)
+		draw_colored_polygon(arrow, Color(0.98, 0.96, 0.90, 1.0))
+		draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Color(0.06, 0.08, 0.10, 0.92), 1.3, true)
 
-		# Crisp outer circular bezel & cardinal ticks
-		draw_arc(center, map_r, 0.0, TAU, 48, Color(0.89, 0.60, 0.17, 0.78), 2.2, true)
-		draw_arc(center, map_r - 2.0, 0.0, TAU, 48, Color(0.08, 0.10, 0.12, 0.75), 1.2, true)
+		# Sleek dark-translucent circular bezel & muted amber cardinal ticks
+		draw_arc(center, map_r, 0.0, TAU, 48, Color(0.84, 0.62, 0.24, 0.68), 2.0, true)
+		draw_arc(center, map_r - 2.0, 0.0, TAU, 48, Color(0.05, 0.07, 0.09, 0.82), 1.4, true)
 		for k in range(4):
 			var ta: float = float(k) * PI * 0.5 - rot - PI * 0.5
-			var p_in: Vector2 = center + Vector2(cos(ta), sin(ta)) * (map_r - 6.0)
+			var p_in: Vector2 = center + Vector2(cos(ta), sin(ta)) * (map_r - 5.5)
 			var p_out: Vector2 = center + Vector2(cos(ta), sin(ta)) * (map_r - 1.0)
-			draw_line(p_in, p_out, Color(0.94, 0.80, 0.44, 0.75) if k == 0 else Color(0.75, 0.78, 0.74, 0.42), 1.6 if k == 0 else 1.0, true)
+			draw_line(p_in, p_out, Color(0.92, 0.78, 0.44, 0.78) if k == 0 else Color(0.74, 0.76, 0.72, 0.36), 1.6 if k == 0 else 1.0, true)
 
 		# North "N" badge riding on the rotating bezel
 		var n_ang: float = -PI * 0.5 - rot
-		var n_pt: Vector2 = center + Vector2(cos(n_ang), sin(n_ang)) * (map_r - 12.0)
-		draw_circle(n_pt, 7.6, Color(0.06, 0.08, 0.11, 0.88))
-		draw_arc(n_pt, 7.6, 0.0, TAU, 16, Color(0.92, 0.34, 0.28, 0.85), 1.2, true)
+		var n_pt: Vector2 = center + Vector2(cos(n_ang), sin(n_ang)) * (map_r - 11.5)
+		draw_circle(n_pt, 7.2, Color(0.05, 0.07, 0.09, 0.90))
+		draw_arc(n_pt, 7.2, 0.0, TAU, 16, Color(0.88, 0.34, 0.28, 0.84), 1.2, true)
 		var font: Font = ThemeDB.fallback_font
 		if font != null:
 			draw_string(font, n_pt + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.88, 0.76, 1.0))
-			# Compact zoom radius readout anchored inside bottom rim
-			var ztxt: String = "%dm" % int(round(owner_map.get_zoom_radius_m()))
-			draw_string(font, Vector2(center.x - 13.0, size.y - 8.0), ztxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.86, 0.88, 0.84, 0.85))
+			# Compact zoom radius & active sector readout inside bottom rim
+			var focus_s: Vector2 = owner_map._car_pos if owner_map._in_vehicle else owner_map._player_pos
+			var sec: Vector2i = WorldLayout.world_to_sector(focus_s.x, focus_s.y)
+			var ztxt: String = "%dm · %d,%d" % [int(round(owner_map.get_zoom_radius_m())), sec.x, sec.y]
+			draw_string(font, Vector2(center.x - 28.0, size.y - 8.0), ztxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.88, 0.90, 0.84, 0.88))
 
 		owner_map.last_draw_usec = Time.get_ticks_usec() - t0
 
