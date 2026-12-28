@@ -68,6 +68,59 @@ const CAR_SPAWN_X: float = 14.8
 const CAR_SPAWN_Z: float = 14.1
 const CAR_SPAWN_YAW: float = -PI * 0.5 + 0.16 # Angled slightly across road facing town entrance
 
+# E4 River ("Millbrook Creek"), 3 Bridges, Industrial Zone ("Westgate Depot") & Farmland ("Oakridge Farms")
+const WATER_LEVEL: float = -0.35
+const DITCH_Z: float = 57.5
+const DITCH_MIN_X: float = -100.0
+const DITCH_MAX_X: float = -24.2
+const DITCH_HALF_W: float = 1.35
+
+const IND_CENTER: Vector2 = Vector2(-74.0, -18.0)
+const IND_MIN_X: float = -104.0
+const IND_MAX_X: float = -44.0
+const IND_MIN_Z: float = -42.0
+const IND_MAX_Z: float = 6.0
+const IND_BLEND_DIST: float = 10.0
+const IND_TARGET_ELEV: float = 0.90
+const IND_ROAD_X: float = -68.0
+const IND_ROAD_HALF_W: float = 3.2
+const IND_ROAD_MIN_Z: float = -12.0
+const IND_ROAD_MAX_Z: float = 14.0
+
+const FARM_CENTER: Vector2 = Vector2(-72.0, 56.0)
+const FARM_MIN_X: float = -102.0
+const FARM_MAX_X: float = -42.0
+const FARM_MIN_Z: float = 26.0
+const FARM_MAX_Z: float = 90.0
+const FARM_BLEND_DIST: float = 12.0
+const FARM_TARGET_ELEV: float = 0.65
+const FARM_ROAD_X: float = -68.0
+const FARM_ROAD_MIN_Z: float = 14.0
+const FARM_ROAD_MAX_Z: float = 82.0
+const FARM_EAST_LINK_Z: float = 54.0
+
+# Bridge deck constants (support heights queried by BOTH player and drivable car!)
+const BRIDGE_MAIN_X: float = -24.27
+const BRIDGE_MAIN_Z: float = 13.58
+const BRIDGE_MAIN_HALF_L: float = 11.8 # Deck spans -36.07 .. -12.47 (gentle ~10.8 deg concrete ramps)
+const BRIDGE_MAIN_FLAT_HALF_L: float = 7.4
+const BRIDGE_MAIN_HALF_W: float = 4.4
+const BRIDGE_MAIN_Y: float = 0.85
+
+const BRIDGE_PED_X: float = -32.71
+const BRIDGE_PED_Z: float = -18.0
+const BRIDGE_PED_HALF_L: float = 8.6
+const BRIDGE_PED_FLAT_HALF_L: float = 6.2
+const BRIDGE_PED_HALF_W: float = 1.35
+const BRIDGE_PED_Y: float = 0.72
+
+const BRIDGE_FARM_X: float = -23.76
+const BRIDGE_FARM_Z: float = 54.0
+const BRIDGE_FARM_HALF_L: float = 10.0
+const BRIDGE_FARM_FLAT_HALF_L: float = 6.2
+const BRIDGE_FARM_HALF_W: float = 2.85
+const BRIDGE_FARM_Y: float = 0.90
+
 const PICKUP_NAMES: Array[String] = ["Wood Scrap", "Salvage Metal", "Ration Pack", "Water Canteen", "Medkit"]
 
 # 6 tree variants for E2 natural forest silhouette variety
@@ -199,15 +252,136 @@ static func sample_height(x: float, z: float) -> float:
 		var tw: float = 1.0 - clampf(t_dist / TOWN_BLEND_DIST, 0.0, 1.0)
 		tw = tw * tw * (3.0 - 2.0 * tw)
 		elev = lerpf(elev, TOWN_TARGET_ELEV, tw)
+
+	# E4: Grade Westgate Depot industrial yard plateau
+	var idx_d: float = maxf(0.0, maxf(IND_MIN_X - x, x - IND_MAX_X))
+	var idz_d: float = maxf(0.0, maxf(IND_MIN_Z - z, z - IND_MAX_Z))
+	var i_dist: float = sqrt(idx_d * idx_d + idz_d * idz_d)
+	if i_dist < IND_BLEND_DIST:
+		var iw: float = 1.0 - clampf(i_dist / IND_BLEND_DIST, 0.0, 1.0)
+		iw = iw * iw * (3.0 - 2.0 * iw)
+		elev = lerpf(elev, IND_TARGET_ELEV, iw)
+
+	# E4: Grade Oakridge Farms gently rolling agricultural plateau
+	var fdx_d: float = maxf(0.0, maxf(FARM_MIN_X - x, x - FARM_MAX_X))
+	var fdz_d: float = maxf(0.0, maxf(FARM_MIN_Z - z, z - FARM_MAX_Z))
+	var f_dist: float = sqrt(fdx_d * fdx_d + fdz_d * fdz_d)
+	if f_dist < FARM_BLEND_DIST:
+		var fw: float = 1.0 - clampf(f_dist / FARM_BLEND_DIST, 0.0, 1.0)
+		fw = fw * fw * (3.0 - 2.0 * fw)
+		var farm_ripple: float = sin(x * 0.04) * cos(z * 0.035) * 0.14
+		elev = lerpf(elev, FARM_TARGET_ELEV + farm_ripple, fw)
+
+	# E4: Gently grade the southern farm-to-east dirt link corridor so both bridge ramps stay low-pitch
+	if x >= -48.0 and x <= 2.0:
+		var fld_z: float = absf(z - FARM_EAST_LINK_Z)
+		if fld_z < 14.0:
+			var ftw_z: float = 1.0 - clampf((fld_z - 3.0) / 11.0, 0.0, 1.0)
+			ftw_z = ftw_z * ftw_z * (3.0 - 2.0 * ftw_z)
+			var end_fade: float = clampf(minf(x + 48.0, 2.0 - x) / 10.0, 0.0, 1.0)
+			elev = lerpf(elev, BRIDGE_FARM_Y, ftw_z * end_fade)
+
+	# E4: Carve Millbrook Creek riverbed cleanly below WATER_LEVEL (-0.35 m)
+	var r_cx: float = river_center_x(z)
+	var r_hw: float = river_half_width(z)
+	var r_abs: float = absf(x - r_cx)
+	if r_abs < r_hw + 5.5:
+		var bank_t: float = 1.0 - clampf(r_abs / (r_hw + 5.5), 0.0, 1.0)
+		var carve: float = bank_t * bank_t * (3.0 - 2.0 * bank_t)
+		var bed_y: float = WATER_LEVEL - 0.92 if r_abs < r_hw * 0.68 else WATER_LEVEL - 0.25
+		elev = lerpf(elev, bed_y, carve)
+
+	# E4: Carve shallow east-west farm irrigation drainage ditch draining into the river
+	if x >= DITCH_MIN_X - 2.0 and x <= DITCH_MAX_X + 3.0:
+		var dd: float = absf(z - DITCH_Z)
+		if dd < DITCH_HALF_W + 2.0:
+			var dt: float = 1.0 - clampf(dd / (DITCH_HALF_W + 2.0), 0.0, 1.0)
+			dt = dt * dt * (3.0 - 2.0 * dt)
+			var ditch_y: float = WATER_LEVEL - 0.42
+			elev = lerpf(elev, ditch_y, dt * 0.92)
 	return elev
+
+static func river_center_x(z: float) -> float:
+	return -28.0 + sin(z * 0.045) * 6.5
+
+static func river_half_width(z: float) -> float:
+	return 4.8 + sin(z * 0.08 + 1.2) * 0.7
+
+static func is_in_river(x: float, z: float, margin: float = 0.0) -> bool:
+	return absf(x - river_center_x(z)) <= river_half_width(z) + margin
+
+static func is_in_ditch(x: float, z: float, margin: float = 0.0) -> bool:
+	return x >= DITCH_MIN_X - margin and x <= DITCH_MAX_X + margin and absf(z - DITCH_Z) <= DITCH_HALF_W + margin
+
+static func bridge_deck_height(x: float, z: float) -> float:
+	## Returns exact walkable/drivable bridge deck elevation at (x, z), or -99.0 if off all bridges.
+	var h: float = -99.0
+	# 1. Main concrete road bridge (drivable)
+	var mdx: float = absf(x - BRIDGE_MAIN_X)
+	if mdx <= BRIDGE_MAIN_HALF_L and absf(z - BRIDGE_MAIN_Z) <= BRIDGE_MAIN_HALF_W:
+		if mdx <= BRIDGE_MAIN_FLAT_HALF_L:
+			h = maxf(h, BRIDGE_MAIN_Y)
+		else:
+			var end_x: float = BRIDGE_MAIN_X + (BRIDGE_MAIN_HALF_L if x >= BRIDGE_MAIN_X else -BRIDGE_MAIN_HALF_L)
+			var end_y: float = sample_height(end_x, BRIDGE_MAIN_Z)
+			var t: float = 1.0 - clampf((mdx - BRIDGE_MAIN_FLAT_HALF_L) / (BRIDGE_MAIN_HALF_L - BRIDGE_MAIN_FLAT_HALF_L), 0.0, 1.0)
+			h = maxf(h, lerpf(end_y, BRIDGE_MAIN_Y, t))
+	# 2. Pedestrian timber footbridge
+	var pdx: float = absf(x - BRIDGE_PED_X)
+	if pdx <= BRIDGE_PED_HALF_L and absf(z - BRIDGE_PED_Z) <= BRIDGE_PED_HALF_W:
+		if pdx <= BRIDGE_PED_FLAT_HALF_L:
+			h = maxf(h, BRIDGE_PED_Y)
+		else:
+			var end_px: float = BRIDGE_PED_X + (BRIDGE_PED_HALF_L if x >= BRIDGE_PED_X else -BRIDGE_PED_HALF_L)
+			var end_py: float = sample_height(end_px, BRIDGE_PED_Z)
+			var pt: float = 1.0 - clampf((pdx - BRIDGE_PED_FLAT_HALF_L) / (BRIDGE_PED_HALF_L - BRIDGE_PED_FLAT_HALF_L), 0.0, 1.0)
+			h = maxf(h, lerpf(end_py, BRIDGE_PED_Y, pt))
+	# 3. Southern farm timber bridge (drivable)
+	var fdx: float = absf(x - BRIDGE_FARM_X)
+	if fdx <= BRIDGE_FARM_HALF_L and absf(z - BRIDGE_FARM_Z) <= BRIDGE_FARM_HALF_W:
+		if fdx <= BRIDGE_FARM_FLAT_HALF_L:
+			h = maxf(h, BRIDGE_FARM_Y)
+		else:
+			var end_fx: float = BRIDGE_FARM_X + (BRIDGE_FARM_HALF_L if x >= BRIDGE_FARM_X else -BRIDGE_FARM_HALF_L)
+			var end_fy: float = sample_height(end_fx, BRIDGE_FARM_Z)
+			var ft: float = 1.0 - clampf((fdx - BRIDGE_FARM_FLAT_HALF_L) / (BRIDGE_FARM_HALF_L - BRIDGE_FARM_FLAT_HALF_L), 0.0, 1.0)
+			h = maxf(h, lerpf(end_fy, BRIDGE_FARM_Y, ft))
+	# 4. Farm road wooden culvert deck crossing irrigation ditch
+	if absf(x - FARM_ROAD_X) <= 3.2 and absf(z - DITCH_Z) <= 2.4:
+		h = maxf(h, FARM_TARGET_ELEV + 0.06)
+	return h
+
+static func is_on_bridge(x: float, z: float) -> bool:
+	return bridge_deck_height(x, z) > -50.0
+
+static func sample_support_height(x: float, z: float) -> float:
+	## Unified height query for player feet & vehicle wheels so bridges support movement smoothly!
+	return maxf(sample_height(x, z), bridge_deck_height(x, z))
 
 static func road_factor(x: float, z: float) -> float:
 	var dist: float = absf(z - road_center_z(x))
-	if dist >= ROAD_HALF_WIDTH + 1.35:
-		return 0.0
-	if dist <= ROAD_HALF_WIDTH - 0.35:
-		return 1.0
-	return 1.0 - clampf((dist - (ROAD_HALF_WIDTH - 0.35)) / 1.7, 0.0, 1.0)
+	var main_f: float = 0.0
+	if dist < ROAD_HALF_WIDTH + 1.35:
+		main_f = 1.0 if dist <= ROAD_HALF_WIDTH - 0.35 else 1.0 - clampf((dist - (ROAD_HALF_WIDTH - 0.35)) / 1.7, 0.0, 1.0)
+	# E4 Secondary paved Industrial access spur (x = -68, z = -12..14)
+	var ind_f: float = 0.0
+	if z >= IND_ROAD_MIN_Z - 2.0 and z <= IND_ROAD_MAX_Z + 1.0:
+		var id: float = absf(x - IND_ROAD_X)
+		if id < IND_ROAD_HALF_W + 1.2:
+			ind_f = 1.0 if id <= IND_ROAD_HALF_W - 0.3 else 1.0 - clampf((id - (IND_ROAD_HALF_W - 0.3)) / 1.5, 0.0, 1.0)
+	# E4 Dirt Farm main lane (x = -68, z = 14..82)
+	var farm_f: float = 0.0
+	if z >= FARM_ROAD_MIN_Z - 1.0 and z <= FARM_ROAD_MAX_Z + 1.0:
+		var fd: float = absf(x - FARM_ROAD_X)
+		if fd < 3.4:
+			farm_f = 1.0 if fd <= 2.1 else 1.0 - clampf((fd - 2.1) / 1.3, 0.0, 1.0)
+	# E4 East farm dirt connector crossing South Farm Bridge (z = 54, x = -68..16)
+	var flink_f: float = 0.0
+	if x >= FARM_ROAD_X - 1.0 and x <= 18.0:
+		var fld: float = absf(z - FARM_EAST_LINK_Z)
+		if fld < 3.4:
+			flink_f = (1.0 if fld <= 2.0 else 1.0 - clampf((fld - 2.0) / 1.4, 0.0, 1.0)) * 0.96
+	return clampf(maxf(maxf(main_f, ind_f), maxf(farm_f, flink_f)), 0.0, 1.0)
 
 static func _dist_to_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
 	var ab: Vector2 = b - a
@@ -236,14 +410,19 @@ static func dirt_path_factor(x: float, z: float) -> float:
 	var d_e1: float = _dist_to_segment(p, Vector2(6.5, 6.2), Vector2(18.0, 1.5))
 	var d_e2: float = _dist_to_segment(p, Vector2(18.0, 1.5), Vector2(36.0, -14.0))
 
-	# E2 South Hollow track crossing dirt road into southern valley pine glade
+	# E2 South Hollow track crossing dirt road into southern valley pine glade & linking to South Farm Bridge
 	var d_s1: float = _dist_to_segment(p, Vector2(4.0, 15.6), Vector2(10.5, 29.0))
 	var d_s2: float = _dist_to_segment(p, Vector2(10.5, 29.0), Vector2(16.0, 46.0))
+	var d_s3: float = _dist_to_segment(p, Vector2(16.0, 46.0), Vector2(14.0, FARM_EAST_LINK_Z))
+
+	# E4 Pedestrian footpath linking Industrial east gate across timber footbridge to NW trail
+	var d_ped: float = _dist_to_segment(p, Vector2(-46.0, BRIDGE_PED_Z), Vector2(-18.0, BRIDGE_PED_Z))
+	var d_ped2: float = _dist_to_segment(p, Vector2(-18.0, BRIDGE_PED_Z), Vector2(-20.0, -8.5))
 
 	var d_main_path: float = minf(minf(d_entry, d_fire), d_spawn)
 	var d_forest_trail: float = minf(
 		minf(minf(d_nw1, d_nw2), minf(d_nw3, d_nr1)),
-		minf(minf(d_nr2, d_nr3), minf(minf(d_e1, d_e2), minf(d_s1, d_s2)))
+		minf(minf(d_nr2, d_nr3), minf(minf(d_e1, d_e2), minf(minf(d_s1, d_s2), minf(d_s3, minf(d_ped, d_ped2)))))
 	)
 	var main_w: float = 1.0 - clampf((d_main_path - 1.15) / 2.25, 0.0, 1.0)
 	var trail_w: float = (1.0 - clampf((d_forest_trail - 0.85) / 1.85, 0.0, 1.0)) * 0.84
@@ -285,6 +464,15 @@ static func woodland_density(x: float, z: float) -> float:
 static func is_in_town(x: float, z: float, margin: float = 0.0) -> bool:
 	return x >= TOWN_MIN_X - margin and x <= TOWN_MAX_X + margin and z >= TOWN_MIN_Z - margin and z <= TOWN_MAX_Z + margin
 
+static func is_in_industrial(x: float, z: float, margin: float = 0.0) -> bool:
+	return x >= IND_MIN_X - margin and x <= IND_MAX_X + margin and z >= IND_MIN_Z - margin and z <= IND_MAX_Z + margin
+
+static func is_in_farm(x: float, z: float, margin: float = 0.0) -> bool:
+	return x >= FARM_MIN_X - margin and x <= FARM_MAX_X + margin and z >= FARM_MIN_Z - margin and z <= FARM_MAX_Z + margin
+
+static func is_in_any_district(x: float, z: float, margin: float = 0.0) -> bool:
+	return is_in_town(x, z, margin) or is_in_industrial(x, z, margin) or is_in_farm(x, z, margin) or is_in_river(x, z, margin) or is_in_ditch(x, z, margin)
+
 static func is_in_spawn_sightline(x: float, z: float) -> bool:
 	## Keeps the natural roadside view corridor from spawn -> parked car -> town entrance unobstructed.
 	return x >= 5.0 and x <= TOWN_MIN_X + 2.0 and z >= 4.0 and z <= 25.0
@@ -296,30 +484,63 @@ static func is_on_paved_road(x: float, z: float) -> bool:
 	if z >= CROSS_STREET_MIN_Z and z <= CROSS_STREET_MAX_Z:
 		if absf(x - CROSS_STREET_X) <= CROSS_STREET_HALF_W + 0.6:
 			return true
+	# E4 paved main road west bridge & industrial depot access spur
+	if absf(x - BRIDGE_MAIN_X) <= BRIDGE_MAIN_HALF_L and absf(z - BRIDGE_MAIN_Z) <= BRIDGE_MAIN_HALF_W:
+		return true
+	if z >= IND_ROAD_MIN_Z and z <= IND_ROAD_MAX_Z and absf(x - IND_ROAD_X) <= IND_ROAD_HALF_W + 0.6:
+		return true
+	if is_in_industrial(x, z, -2.0):
+		return true
 	return false
 
 static func sample_surface_type(x: float, z: float) -> String:
 	if is_on_paved_road(x, z):
 		return "asphalt"
+	if is_on_bridge(x, z):
+		return "gravel"
+	if is_in_river(x, z, -0.5) and not is_on_bridge(x, z):
+		return "water"
 	if road_factor(x, z) > 0.25 or dirt_path_factor(x, z) > 0.32:
 		return "gravel"
 	return "grass"
 
 static func find_nearest_road_point(pos: Vector2) -> Dictionary:
-	## Returns nearest clear main-road or cross-street centerline point & heading for manual car recovery.
+	## Returns nearest clear main-road, town cross-street, depot spur, or farm lane point for car recovery.
 	var cx: float = clampf(pos.x, -110.0, 110.0)
 	var main_pt := Vector2(cx, road_center_z(cx))
-	var d_main: float = pos.distance_to(main_pt)
+	var best_pt: Vector2 = main_pt
+	var best_yaw: float = PI * 0.5
+	var best_d: float = pos.distance_to(main_pt)
+
 	var cz: float = clampf(pos.y, CROSS_STREET_MIN_Z + 3.0, CROSS_STREET_MAX_Z - 3.0)
 	var cross_pt := Vector2(CROSS_STREET_X, cz)
 	var d_cross: float = pos.distance_to(cross_pt)
-	if d_cross < d_main:
-		return {"pos": cross_pt, "yaw": 0.0, "dist": d_cross}
-	return {"pos": main_pt, "yaw": PI * 0.5, "dist": d_main}
+	if d_cross < best_d:
+		best_pt = cross_pt; best_yaw = 0.0; best_d = d_cross
+
+	var iz: float = clampf(pos.y, IND_ROAD_MIN_Z + 4.0, FARM_ROAD_MAX_Z - 4.0)
+	var ind_pt := Vector2(IND_ROAD_X, iz)
+	var d_ind: float = pos.distance_to(ind_pt)
+	if d_ind < best_d:
+		best_pt = ind_pt; best_yaw = 0.0; best_d = d_ind
+
+	var fx: float = clampf(pos.x, FARM_ROAD_X + 2.0, 12.0)
+	var link_pt := Vector2(fx, FARM_EAST_LINK_Z)
+	var d_link: float = pos.distance_to(link_pt)
+	if d_link < best_d:
+		best_pt = link_pt; best_yaw = PI * 0.5; best_d = d_link
+
+	return {"pos": best_pt, "yaw": best_yaw, "dist": best_d}
 
 static func classify_forest_zone(x: float, z: float) -> String:
 	if is_in_town(x, z, 2.0):
 		return "town"
+	if is_in_industrial(x, z, 2.0):
+		return "industrial"
+	if is_in_farm(x, z, 2.0):
+		return "farm"
+	if is_in_river(x, z, 4.0):
+		return "river"
 	if road_factor(x, z) > 0.35:
 		return "roadside"
 	if Vector2(x, z - 4.5).length() < 15.5:
@@ -491,7 +712,7 @@ func _generate_world() -> void:
 				tries += 1
 				continue
 			var clear_building: bool = Vector2(cx, cz - 4.0).length() > 16.5
-			var clear_town: bool = not is_in_town(cx, cz, 2.5) and not is_in_spawn_sightline(cx, cz)
+			var clear_town: bool = not is_in_any_district(cx, cz, 2.5) and not is_in_spawn_sightline(cx, cz)
 			var clear_road: bool = road_factor(cx, cz) < 0.04
 			var clear_trail: bool = dirt_path_factor(cx, cz) < 0.30
 			if not (clear_building and clear_town and clear_road and clear_trail):
@@ -600,7 +821,7 @@ func _generate_world() -> void:
 			x = rng.range_float(-120.0, 120.0)
 			z = rng.range_float(-120.0, 120.0)
 			var clear_building: bool = Vector2(x, z - 3.5).length() > 14.5
-			var clear_town: bool = not is_in_town(x, z, 2.0) and not is_in_spawn_sightline(x, z)
+			var clear_town: bool = not is_in_any_district(x, z, 2.0) and not is_in_spawn_sightline(x, z)
 			var clear_road: bool = road_factor(x, z) < 0.04
 			var clear_trail: bool = dirt_path_factor(x, z) < 0.42
 			if clear_building and clear_town and clear_road and clear_trail:
@@ -633,7 +854,7 @@ func _generate_world() -> void:
 			var cz: float = rng.range_float(-112.0, 112.0)
 			var in_grove: bool = woodland_density(cx, cz) > 0.34 or tries > 28
 			var clear_main: bool = Vector2(cx, cz - 4.0).length() > 17.0
-			var clear_town: bool = not is_in_town(cx, cz, 2.0)
+			var clear_town: bool = not is_in_any_district(cx, cz, 2.0)
 			var clear_road: bool = road_factor(cx, cz) < 0.02
 			var clear_trail: bool = dirt_path_factor(cx, cz) < 0.28
 			if in_grove and clear_main and clear_town and clear_road and clear_trail:
@@ -676,7 +897,7 @@ func _generate_world() -> void:
 			while tries < 36:
 				x = rng.range_float(-114.0, 114.0)
 				z = rng.range_float(-114.0, 114.0)
-				if Vector2(x, z - 4.0).length() > 14.0 and not is_in_town(x, z, 2.0) and road_factor(x, z) < 0.04 and dirt_path_factor(x, z) < 0.36:
+				if Vector2(x, z - 4.0).length() > 14.0 and not is_in_any_district(x, z, 2.0) and road_factor(x, z) < 0.04 and dirt_path_factor(x, z) < 0.36:
 					break
 				tries += 1
 		var s: float = rng.range_float(0.78, 1.28)
@@ -700,7 +921,7 @@ func _generate_world() -> void:
 			x = rng.range_float(-116.0, 116.0)
 			z = rng.range_float(-116.0, 116.0)
 			var in_shelter: bool = absf(x) < BUILDING_HALF_W + 2.2 and absf(z) < BUILDING_HALF_D + 2.2
-			var in_town_core: bool = (is_in_town(x, z, -2.0) and not is_on_paved_road(x, z)) or is_in_spawn_sightline(x, z)
+			var in_town_core: bool = (is_in_town(x, z, -2.0) and not is_on_paved_road(x, z)) or is_in_industrial(x, z, -1.0) or is_in_farm(x, z, -1.0) or is_in_river(x, z, 0.5) or is_in_spawn_sightline(x, z)
 			var on_road: bool = road_factor(x, z) > 0.06 or is_on_paved_road(x, z)
 			var on_trail: bool = dirt_path_factor(x, z) > 0.38
 			var near_fire: bool = Vector2(x, z).distance_to(CAMPFIRE_POS) < 2.2
@@ -737,7 +958,7 @@ func _generate_world() -> void:
 				x = rng.range_float(-112.0, 112.0)
 				z = rng.range_float(-112.0, 112.0)
 			var in_shelter: bool = absf(x) < BUILDING_HALF_W + 1.5 and absf(z) < BUILDING_HALF_D + 1.5
-			var in_town: bool = is_in_town(x, z, 0.0)
+			var in_town: bool = is_in_town(x, z, 0.0) or is_in_industrial(x, z, 0.0) or is_in_farm(x, z, 0.0) or is_in_river(x, z, 0.2)
 			var on_road: bool = road_factor(x, z) > 0.08
 			var on_trail: bool = dirt_path_factor(x, z) > 0.56
 			var shade_ok: bool = woodland_density(x, z) > 0.22 or tries > 22
@@ -766,7 +987,7 @@ func _generate_world() -> void:
 			x = clampf(cos(ang) * rad, -118.0, 118.0)
 			z = clampf(4.0 + sin(ang) * rad, -118.0, 118.0)
 			var in_shelter: bool = absf(x) < BUILDING_HALF_W + 0.9 and absf(z) < BUILDING_HALF_D + 0.9
-			var on_road: bool = road_factor(x, z) > 0.14 or is_on_paved_road(x, z)
+			var on_road: bool = road_factor(x, z) > 0.14 or is_on_paved_road(x, z) or is_in_river(x, z, 0.2) or is_in_ditch(x, z, 0.1)
 			var near_fire: bool = Vector2(x, z).distance_to(CAMPFIRE_POS) < 1.35
 			if not in_shelter and not on_road and not near_fire:
 				break
@@ -792,7 +1013,7 @@ func _generate_world() -> void:
 			var ang: float = rng.range_float(0.0, TAU)
 			x = clampf(cos(ang) * rad, -114.0, 114.0)
 			z = clampf(sin(ang) * rad, -114.0, 114.0)
-			if (absf(x) > BUILDING_HALF_W + 1.0 or absf(z) > BUILDING_HALF_D + 1.0) and not is_in_town(x, z, -1.0):
+			if (absf(x) > BUILDING_HALF_W + 1.0 or absf(z) > BUILDING_HALF_D + 1.0) and not is_in_any_district(x, z, -1.0):
 				if road_factor(x, z) < 0.08:
 					break
 			tries += 1
@@ -814,7 +1035,7 @@ func _generate_world() -> void:
 		while tries < 24:
 			x = rng.range_float(-112.0, 112.0)
 			z = rng.range_float(-112.0, 112.0)
-			if (absf(x) > BUILDING_HALF_W + 1.2 or absf(z) > BUILDING_HALF_D + 1.2) and not is_on_paved_road(x, z):
+			if (absf(x) > BUILDING_HALF_W + 1.2 or absf(z) > BUILDING_HALF_D + 1.2) and not is_on_paved_road(x, z) and not is_in_river(x, z, 0.2):
 				if road_factor(x, z) < 0.28:
 					break
 			tries += 1
@@ -839,7 +1060,7 @@ func _generate_world() -> void:
 			var ang: float = rng.range_float(0.0, TAU)
 			x = clampf(cos(ang) * rad, -114.0, 114.0)
 			z = clampf(sin(ang) * rad, -114.0, 114.0)
-			if (absf(x) > BUILDING_HALF_W + 1.0 or absf(z) > BUILDING_HALF_D + 1.0) and road_factor(x, z) < 0.16 and not is_on_paved_road(x, z):
+			if (absf(x) > BUILDING_HALF_W + 1.0 or absf(z) > BUILDING_HALF_D + 1.0) and road_factor(x, z) < 0.16 and not is_on_paved_road(x, z) and not is_in_river(x, z, 0.2):
 				break
 			tries += 1
 		var db := {
@@ -867,7 +1088,7 @@ func _generate_world() -> void:
 		while tries < 40:
 			x = rng.range_float(-96.0, 96.0)
 			z = rng.range_float(-96.0, 96.0)
-			if absf(x) > 9.5 or absf(z) > 9.5:
+			if (absf(x) > 9.5 or absf(z) > 9.5) and not is_in_river(x, z, 1.8) and not is_in_ditch(x, z, 0.8):
 				break
 			tries += 1
 		var p_type: int = i % 5

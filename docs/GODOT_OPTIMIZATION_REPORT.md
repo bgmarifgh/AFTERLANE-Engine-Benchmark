@@ -423,5 +423,68 @@ Inspection of `main.gd`, `world_layout.gd`, `town_builder.gd`, `drivable_car.gd`
 
 > **Verification Status:** Static checks passed across all **13** GDScript files (`0` errors, `0` format mismatches, `0` building overlaps, `0` HUD overlaps at `1280×720`, shader & `res://` asset checks OK, `Wreck_Pickup` and `StopSign_NW` clearances tightened). **Godot `4.4.1` is NOT installed locally — no screenshots or local APK exist. `v0.7.1-e3` has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
 
+---
+
+## 14. v0.8.0-e4 — Environment Phase E4 (Industrial Zone, Farms, River & Bridges)
+
+### Scope & Preserved Systems
+- Extends active sector `(0, 0)` (`256 m × 256 m`, deterministic seed `133742`) without creating a separate map or starting E5 (no new vehicle types, inventory expansion, crafting, weapons, combat, multiplayer, or weather).
+- Preserves E1 (`shelter`, campfire, dirt/gravel road, terrain, `120 s` day/night cycle), E2 (`760` trees / `6` variants, trails, props), E3 (*Millbrook Crossing* `7` buildings, car at `(14.8, 14.1)`, minimap), `survivor.glb`, v0.4.1 21-state idle system, `Bag` drawer, touch controls, and telemetry/JSON export.
+
+### New Districts, Water & Connectivity (`godot/scripts/e4_world_builder.gd` + `godot/shaders/water_e4.gdshader`)
+- **Batching & Zero-New-Texture Budget:** All E4 geometry batches into **`10` static `SurfaceTool` meshes** (`E4Concrete`, `E4Asphalt`, `E4IndustrialMetal`, `E4TimberStructures`, `E4FarmSiding`, `E4BrickWork`, `E4PaintedProps`, `E4CropFields`, `E4GlassWindows`, `E4UtilityCables`) + **`1` water mesh** (`E4WaterSurface`, **0 samplers**) + **`2` `MultiMeshInstance3D` nodes** (`E4RiverBankRocks` `42` max, `E4ReedsAndWeeds` `140` max, weeds hidden on `Low` preset and distance-capped on `Bal`/`High`) + `4` procedural `5×7` bitmap `ImageTexture` signs. Reuses existing CC0 PBR textures (`0` extra texture files on disk).
+- **Industrial Zone (`Westgate Depot`, `x = -104..-44, z = -42..6`, elev `0.90 m`):**
+  - Enterable `Factory_Hall` (`(-82, -24)`, `20×12 m`, open `5.6 m` south loading bay + `2.2 m` east door, steel trusses, brick office wall, machinery, rack, crate)
+  - `Warehouse_North` (`(-56, -28)`, `14×9 m`), `Gatehouse` (`(-60.5, 2.0)`, `4.2×3.8 m`)
+  - `3` silos/tanks with overhead connecting pipes, `6` shipping containers, `2` static freight trucks (`Truck_0` parked parallel to loading dock at `(-82.5, -14.2)`), perimeter fence with open south drive gate (`x = -72..-64`) and east ped gate (`z = -20..-16`), light poles, bollards, and paved access spur (`x = -68, z = -12..14`).
+- **Farmland (`Oakridge Farms`, `x = -102..-42, z = 26..90`, elev `0.65 m`):**
+  - Enterable red timber `Barn_Main` (`(-80, 48)`, `14×10 m`, open `4.0 m` east door, stall divider, hay stack)
+  - `Grain_Silo` (`(-91.5, 48)`), `Farm_Shed` (`(-80, 35)`, `6×4.6 m`), `Farmhouse` (`(-56, 36)`, `7.6×9.6 m` world footprint)
+  - `4` varied fields: plowed EW furrows (`Field A`), golden NS wheat rows (`Field B`), raised vegetable beds with stakes (`Field C`), harvested stubble with `8` hay bales (`Field D`), plus `2` static tractors and split-rail fences with wide open gates on `x = -68` and `z = 54`.
+- **River & Irrigation Ditch (`Millbrook Creek`):**
+  - Carved riverbed (`0.85–0.92 m` below `WATER_LEVEL = -0.35 m`) + east-west farm ditch (`z = 57.5, x = -100..-24.2`).
+  - `water_e4.gdshader`: GLES3 `blend_mix` procedural ripples with view-space normal shimmer, `COLOR.r` flow switch (river `+Z` vs ditch `+X`), soft shoreline foam/fade, **0 texture samplers**.
+- **Bridges & Unified Support Height:**
+  - `WorldLayout.sample_support_height(x, z) = maxf(sample_height(x, z), bridge_deck_height(x, z))` prevents recursive calls and ensures both on-foot player and drivable car cross all bridges seamlessly.
+
+| Bridge | Type | Center `(x, z)` | River Error | Water Clearance | Ramp Pitch (W / E) | Max `0.25 m` Step |
+|---|---|---|---:|---:|---:|---:|
+| `Main Bridge` | Drivable concrete/steel | `(-24.27, 13.58)` | `+0.00 m` | `1.20 m` | `10.9° / 10.9°` | `0.048 m` |
+| `Ped Bridge` | Timber footbridge (bollards) | `(-32.71, -18.0)` | `-0.00 m` | `1.07 m` | `1.5° / 0.5°` | `0.048 m` |
+| `Farm Bridge` | Drivable timber | `(-23.76, 54.0)` | `-0.00 m` | `1.25 m` | `0.0° / 0.0°` | `0.000 m` |
+| `Ditch Culvert` | Timber deck on farm lane | `(-68.0, 57.5)` | N/A | `1.06 m` | Flat deck | N/A |
+
+### Static Verification Bugs Caught & Fixed
+1. **`Farm Bridge` steep approach (`29.6° / 28.4°` → `0.0°`):** Added smooth grading for the east-west farm connector corridor (`z = 54, x = -48..2`) before carving the creek and raised `BRIDGE_FARM_Y` from `0.70` to `0.90 m`.
+2. **`Main Bridge` brisk ramp (`14.0°` → `10.9°`):** Extended `BRIDGE_MAIN_HALF_L` from `10.8` to `11.8 m`.
+3. **`Factory_Hall` / `Truck_0` overlap (`0.10 m` → `0` overlaps):** Repositioned `Truck_0` to `(-82.5, y, -14.2)` rotated `90°` parallel to the loading bay.
+4. **`Farmhouse` minimap orientation:** Swapped `register_building_meta` footprint from `(9.6, 7.6)` to `(7.6, 9.6)` to match `-90°` Y rotation.
+5. **Cylinder/cone winding & shader normal space:** Switched `_add_cyl`/`_add_cone_roof` to explicit CW vertex ordering and transformed `water_e4.gdshader` ripple normal offset into view space (`VIEW_MATRIX`).
+
+### Honest E3.1 vs E4 Comparison
+| Metric | v0.7.1-e3 | v0.8.0-e4 | Notes |
+|---|---|---|---|
+| Districts | Town (`Millbrook Crossing`) + E1/E2 | **+ Industrial (`Westgate Depot`) + Farm (`Oakridge Farms`) + River (`Millbrook Creek`)** | All connected by paved/dirt roads |
+| Registered buildings | `7` town (`3` enterable) | **`13` (`+3` ind, `+3` farm; `5` enterable total)** | `0` overlaps across buildings & large props |
+| Bridges & water | None | **`3` bridges + ditch culvert + `0`-sampler shader** | Unified `sample_support_height` |
+| Extra texture files on disk | Baseline | **`0` added** | Reuses CC0 PBR textures + bitmap signs |
+| Minimap | Town/roads/car/POIs | **+ River, ditch, ind yard, 4 crop fields, bridges, 5 POIs** | Still baked `256×256` (no 2nd `Camera3D`) |
+| Telemetry | `town_vs_forest_driving` | **+ `e4_districts` (`industrial`, `farm`, `river`) & `E4:` HUD line** | `Perf` panel `283 px` clear of vitals |
+| Avg FPS / 1% Low / VRAM (Redmi Note 7 Pro) | **Not tested** | **Not tested** | **No fabricated numbers — run CI APK on device** |
+
+### Known Limitations & Redmi Note 7 Pro Test Checklist
+- Godot `4.4.1` is **not installed locally** — no local engine render, screenshots, or APK export exist. **`v0.8.0-e4` has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
+- Static freight trucks, tractors, silos, and crop rows are non-interactive environmental props; farm split-rail fences currently place colliders on posts (`4.2 m` spacing) rather than full rail wall boxes.
+- River water shader uses procedural ripples without planar reflections or screen-space refraction (intentional Adreno 612 performance choice).
+- **Device test checklist:**
+  1. Run **Actions → Build Godot 4 Android Debug APK** (`versionCode 10`, `0.8.0-e4`) and install `afterlane-godot-debug.apk`.
+  2. Verify spawn view still shows campfire, car at `(14.8, 14.1)`, and *Millbrook Crossing* cleanly.
+  3. Drive west over **Main Bridge** (`x = -24.27`), confirm smooth ramp entry/exit, no sinking or snagging, then turn north onto the paved **Westgate Depot** spur (`x = -68`), enter `Factory_Hall`, and check yard clearances around trucks/containers.
+  4. Drive south along **Oakridge Farms** lane across the ditch culvert, inspect `Barn_Main` (walk inside), `Farmhouse`, 4 distinct fields, hay bales, and tractors; drive east across **Farm Bridge** (`z = 54`) back toward town.
+  5. Walk across **Ped Bridge** (`z = -18`) and confirm car stays blocked by bollards; test wading off-bridge into shallow river (`water` drag slows car cleanly) and `Recover` onto nearest road.
+  6. Verify minimap shows river, ditch, 3 bridges, depot, 4 crop field tones, and building footprints during zoom (`-`/`+`), `N`/`H` rotation, and `×`/`Map` collapse.
+  7. Check `Qual: Low / Bal / High` presets (`E4ReedsAndWeeds` hides on `Low`), toggle `Perf`, and export `JSON` to record real Adreno 612 metrics across `town`, `industrial`, `farm`, and `river`.
+
+
 
 

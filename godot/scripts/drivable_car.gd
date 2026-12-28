@@ -70,7 +70,7 @@ func setup(world_layout: WorldLayout, spawn_x: float, spawn_z: float, spawn_yaw:
 		_build_visual_car()
 		_setup_audio()
 	vehicle_yaw = spawn_yaw
-	var gy: float = WorldLayout.sample_height(spawn_x, spawn_z) + (0.04 if WorldLayout.is_on_paved_road(spawn_x, spawn_z) else 0.0)
+	var gy: float = WorldLayout.sample_support_height(spawn_x, spawn_z) + (0.04 if WorldLayout.is_on_paved_road(spawn_x, spawn_z) else 0.0)
 	position = Vector3(spawn_x, gy, spawn_z)
 	rotation = Vector3(0.0, vehicle_yaw, 0.0)
 	_chassis_y = gy
@@ -319,9 +319,9 @@ func get_exit_position() -> Vector3:
 	for off in offsets:
 		var wp: Vector3 = global_transform * off
 		if not layout.is_point_blocked(Vector2(wp.x, wp.z), 0.44):
-			return Vector3(wp.x, WorldLayout.sample_height(wp.x, wp.z), wp.z)
+			return Vector3(wp.x, WorldLayout.sample_support_height(wp.x, wp.z), wp.z)
 	var fallback: Vector3 = global_transform * Vector3(-1.55, 0.0, 0.0)
-	return Vector3(fallback.x, WorldLayout.sample_height(fallback.x, fallback.z), fallback.z)
+	return Vector3(fallback.x, WorldLayout.sample_support_height(fallback.x, fallback.z), fallback.z)
 
 func recover_to_nearest_road() -> String:
 	var info: Dictionary = WorldLayout.find_nearest_road_point(Vector2(position.x, position.z))
@@ -329,7 +329,7 @@ func recover_to_nearest_road() -> String:
 	vehicle_yaw = float(info["yaw"])
 	velocity_xz = Vector2.ZERO
 	signed_speed = 0.0
-	var gy: float = WorldLayout.sample_height(pt.x, pt.y) + (0.04 if WorldLayout.is_on_paved_road(pt.x, pt.y) else 0.0)
+	var gy: float = WorldLayout.sample_support_height(pt.x, pt.y) + (0.04 if WorldLayout.is_on_paved_road(pt.x, pt.y) else 0.0)
 	position = Vector3(pt.x, gy, pt.y)
 	rotation = Vector3(0.0, vehicle_yaw, 0.0)
 	_chassis_y = gy
@@ -362,11 +362,23 @@ func step_physics(delta: float, throttle: float, brake: float, reverse_in: float
 	var dt: float = minf(delta, 0.06)
 	_last_hit_cooldown = maxf(0.0, _last_hit_cooldown - dt)
 
-	# Surface traction under vehicle center
+	# Surface traction under vehicle center (bridges report asphalt/gravel; shallow river off-bridge reports water)
 	surface_type = WorldLayout.sample_surface_type(position.x, position.z)
-	var max_spd: float = MAX_SPEED_ASPHALT if surface_type == "asphalt" else (MAX_SPEED_GRAVEL if surface_type == "gravel" else MAX_SPEED_GRASS)
-	var grip: float = 7.8 if surface_type == "asphalt" else (5.2 if surface_type == "gravel" else 3.9)
-	var drag: float = 0.22 if surface_type == "asphalt" else (0.36 if surface_type == "gravel" else 0.52)
+	var max_spd: float = MAX_SPEED_GRASS
+	var grip: float = 3.9
+	var drag: float = 0.52
+	if surface_type == "asphalt":
+		max_spd = MAX_SPEED_ASPHALT
+		grip = 7.8
+		drag = 0.22
+	elif surface_type == "gravel":
+		max_spd = MAX_SPEED_GRAVEL
+		grip = 5.2
+		drag = 0.36
+	elif surface_type == "water":
+		max_spd = 6.5
+		grip = 2.8
+		drag = 1.65
 
 	var fwd := Vector2(-sin(vehicle_yaw), -cos(vehicle_yaw))
 	var right := Vector2(cos(vehicle_yaw), -sin(vehicle_yaw))
@@ -380,8 +392,8 @@ func step_physics(delta: float, throttle: float, brake: float, reverse_in: float
 	steer_angle = lerpf(steer_angle, target_steer, minf(1.0, dt * 8.5))
 
 	# Gentle terrain slope force along forward axis
-	var h_front: float = WorldLayout.sample_height(position.x + fwd.x * 1.4, position.z + fwd.y * 1.4)
-	var h_back: float = WorldLayout.sample_height(position.x - fwd.x * 1.4, position.z - fwd.y * 1.4)
+	var h_front: float = WorldLayout.sample_support_height(position.x + fwd.x * 1.4, position.z + fwd.y * 1.4)
+	var h_back: float = WorldLayout.sample_support_height(position.x - fwd.x * 1.4, position.z - fwd.y * 1.4)
 	var slope_accel: float = clampf((h_back - h_front) / 2.8, -0.35, 0.35) * 9.8 * 0.55
 
 	var accel: float = slope_accel
@@ -461,7 +473,7 @@ func _update_suspension(dt: float, long_accel: float, lat_v: float, steer: float
 		var wl: Vector2 = wheel_local[i]
 		var wp: Vector3 = global_transform * Vector3(wl.x, 0.0, wl.y)
 		var road_bump: float = 0.04 if WorldLayout.is_on_paved_road(wp.x, wp.z) else 0.0
-		hs[i] = WorldLayout.sample_height(wp.x, wp.z) + road_bump
+		hs[i] = WorldLayout.sample_support_height(wp.x, wp.z) + road_bump
 		avg_h += hs[i]
 	avg_h *= 0.25
 	position.y = lerpf(position.y, avg_h, minf(1.0, dt * 16.0))
@@ -498,7 +510,7 @@ func _update_audio(throttle: float, reverse_in: float) -> void:
 		if spd_f > 0.08:
 			if not _tire_audio.playing:
 				_tire_audio.play()
-			var surf_gain: float = 0.0 if surface_type == "asphalt" else (4.0 if surface_type == "gravel" else 2.5)
+			var surf_gain: float = 0.0 if surface_type == "asphalt" else (4.0 if surface_type == "gravel" else (5.0 if surface_type == "water" else 2.5))
 			_tire_audio.volume_db = lerpf(-30.0, -14.0, spd_f) + surf_gain
 			_tire_audio.pitch_scale = lerpf(0.65, 1.45, spd_f)
 		else:

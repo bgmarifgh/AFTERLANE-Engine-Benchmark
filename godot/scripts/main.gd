@@ -106,6 +106,7 @@ var _player: Node3D
 var _player_char: PlayerCharacter
 var _car: DrivableCar
 var _town_info: Dictionary = {}
+var _e4_info: Dictionary = {}
 var _in_vehicle: bool = false
 var _vehicle_cam_mode: int = 0 # 0 = Chase, 1 = Cabin
 var _vehicle_cam_yaw_off: float = 0.0
@@ -171,6 +172,7 @@ func _ready() -> void:
 	_build_distant_hills()
 	_build_building()
 	_town_info = TownBuilder.build_town(self, _layout)
+	_e4_info = E4WorldBuilder.build_e4(self, _layout)
 	_build_hero_props()
 	_build_chunked_environment()
 	_build_logs_and_stumps()
@@ -826,7 +828,7 @@ func _build_player() -> void:
 	_player.name = "Player"
 	var start_x: float = WorldLayout.SPAWN_POS.x
 	var start_z: float = WorldLayout.SPAWN_POS.y
-	_player.position = Vector3(start_x, WorldLayout.sample_height(start_x, start_z), start_z)
+	_player.position = Vector3(start_x, WorldLayout.sample_support_height(start_x, start_z), start_z)
 	_player.rotation.y = _yaw
 	add_child(_player)
 
@@ -981,6 +983,16 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 			dn.visibility_range_end = detail_vis
 			if not bool(p["detail_on"]):
 				dn.visible = false
+
+	var bank_nodes_var: Variant = _e4_info.get("bank_detail_nodes", [])
+	if bank_nodes_var is Array:
+		var bank_vis: float = 52.0 if idx == 0 else (72.0 if idx == 1 else 96.0)
+		for bn_item in (bank_nodes_var as Array):
+			if bn_item is MultiMeshInstance3D:
+				var bm := bn_item as MultiMeshInstance3D
+				var is_weed: bool = bm.name == "E4ReedsAndWeeds"
+				bm.visibility_range_end = (bank_vis * 0.78) if is_weed else bank_vis
+				bm.visible = (not is_weed) or idx > 0
 
 	if _car != null:
 		_car.apply_quality_lights(idx != 0)
@@ -1350,6 +1362,15 @@ func _build_scene_config() -> Dictionary:
 		"lod2_tree_chunks": _lod2_tree_chunks,
 		"shadow_tree_chunks": _shadow_tree_chunks,
 		"town": _town_info,
+		"e4": {
+			"instantiated": bool(_e4_info.get("instantiated", false)),
+			"meshes_created": int(_e4_info.get("meshes_created", 0)),
+			"water_ok": bool(_e4_info.get("water_ok", false)),
+			"industrial_buildings": int(_e4_info.get("industrial_buildings", 0)),
+			"farm_buildings": int(_e4_info.get("farm_buildings", 0)),
+			"bridges": int(_e4_info.get("bridges", 0)),
+			"total_e4_buildings": int(_e4_info.get("total_e4_buildings", 0))
+		},
 		"in_vehicle": _in_vehicle,
 		"car_speed_kmh": _car.get_speed_kmh() if _car != null else 0.0,
 		"car_surface": _car.surface_type if _car != null else "none",
@@ -1373,7 +1394,12 @@ func _build_debug_diagnostics() -> Dictionary:
 		"minimap_initialized": map_ok,
 		"minimap_markers": _hud.minimap.marker_count if map_ok else 0,
 		"minimap_discovered": _hud.minimap.discovered_count if map_ok else 0,
-		"minimap_draw_usec": _hud.minimap.last_draw_usec if map_ok else 0
+		"minimap_draw_usec": _hud.minimap.last_draw_usec if map_ok else 0,
+		"e4_instantiated": bool(_e4_info.get("instantiated", false)),
+		"e4_water_ok": bool(_e4_info.get("water_ok", false)),
+		"e4_ind_buildings": int(_e4_info.get("industrial_buildings", 0)),
+		"e4_farm_buildings": int(_e4_info.get("farm_buildings", 0)),
+		"e4_bridges": int(_e4_info.get("bridges", 0))
 	}
 
 func _export_json() -> void:
@@ -1509,7 +1535,7 @@ func _process(raw_delta: float) -> void:
 		if _is_first_person:
 			_player.rotation.y = _yaw
 
-		var ground_y: float = WorldLayout.sample_height(_player.position.x, _player.position.z)
+		var ground_y: float = WorldLayout.sample_support_height(_player.position.x, _player.position.z)
 		if not _grounded or _vel_y > 0.0:
 			var was_airborne: bool = not _grounded
 			_vel_y -= GRAVITY * delta
@@ -1616,7 +1642,7 @@ func _process(raw_delta: float) -> void:
 		var mode_str: String = ("CAR %.0fkm/h %s" % [car_kmh, "CAB" if _vehicle_cam_mode == 1 else "CHS"]) if _in_vehicle else ("%s %.1fm/s" % [_player_char.current_state_name(), _last_horiz_speed])
 		var dbg: Dictionary = _build_debug_diagnostics()
 		var car_pt_s: String = ("(%.1f,%.1f,%.1f)" % [_car.position.x, _car.position.y, _car.position.z]) if _car != null else "NONE"
-		var text: String = "FPS: %.1f (1%%: %.1f) · %.1fms · %s\nP50/95/99: %.1f / %.1f / %.1f ms\nDraws:%d Objs:%d Mem:%.0fM VRAM:%.0fM\nTrees:%d (L%d/%d/%d) · %s · %s\nScene: %s\nTown:%s(%db/%dm) Car:%s %s\nPlr:(%.1f,%.1f,%.1f) Map:%s(%d/%.2fms)\n%s · Res%.0f%% · Shd:%s" % [
+		var text: String = "FPS: %.1f (1%%: %.1f) · %.1fms · %s\nP50/95/99: %.1f / %.1f / %.1f ms\nDraws:%d Objs:%d Mem:%.0fM VRAM:%.0fM\nTrees:%d (L%d/%d/%d) · %s · %s\nScene: %s\nTown:%s(%db/%dm) Car:%s %s\nE4: Ind:%d Frm:%d Brdg:%d Riv:%s\nPlr:(%.1f,%.1f,%.1f) Map:%s(%d/%.2fms)\n%s · Res%.0f%% · Shd:%s" % [
 			float(stats["avg_fps"]), float(stats["low_1pct_fps"]), frame_ms, ("CAR" if _in_vehicle else ("FP" if _is_first_person else "TP")),
 			float(stats["p50_ms"]), float(stats["p95_ms"]), float(stats["p99_ms"]),
 			draws, objs, mem_mib, vram_mib,
@@ -1624,6 +1650,7 @@ func _process(raw_delta: float) -> void:
 			str(dbg["active_scene"]).get_file(),
 			"YES" if bool(dbg["town_instantiated"]) else "NO", int(dbg["town_buildings"]), int(dbg["town_meshes"]),
 			"YES" if bool(dbg["vehicle_instantiated"]) else "NO", car_pt_s,
+			int(dbg["e4_ind_buildings"]), int(dbg["e4_farm_buildings"]), int(dbg["e4_bridges"]), "OK" if bool(dbg["e4_water_ok"]) else "NO",
 			_player.position.x, _player.position.y, _player.position.z,
 			"YES" if bool(dbg["minimap_initialized"]) else "NO", int(dbg["minimap_markers"]), float(dbg["minimap_draw_usec"]) / 1000.0,
 			str(p["name"]), float(p["scale"]) * 100.0, sh_txt

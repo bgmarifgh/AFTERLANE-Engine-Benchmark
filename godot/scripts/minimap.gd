@@ -99,6 +99,12 @@ func _build_base_texture() -> void:
 			var road_w: float = WorldLayout.road_factor(wx, wz)
 			var paved: bool = WorldLayout.is_on_paved_road(wx, wz)
 			var in_town: bool = WorldLayout.is_in_town(wx, wz, 1.0)
+			var in_ind: bool = WorldLayout.is_in_industrial(wx, wz, 0.5)
+			var in_farm: bool = WorldLayout.is_in_farm(wx, wz, 0.5)
+			var in_river: bool = WorldLayout.is_in_river(wx, wz, 0.0)
+			var near_bank: bool = (not in_river) and WorldLayout.is_in_river(wx, wz, 2.2)
+			var in_ditch: bool = WorldLayout.is_in_ditch(wx, wz, 0.25)
+			var on_bridge: bool = WorldLayout.is_on_bridge(wx, wz)
 
 			# Base muted countryside olive-meadow tone
 			var col := Color(0.18, 0.24, 0.16)
@@ -111,15 +117,39 @@ func _build_base_texture() -> void:
 			# Town cleared gravel/lot tone
 			if in_town:
 				col = col.lerp(Color(0.24, 0.25, 0.22), 0.55)
+			# E4 Industrial concrete yard plateau
+			if in_ind:
+				col = col.lerp(Color(0.28, 0.30, 0.31), 0.78)
+			# E4 Farmland open fields with distinct tones matching the 4 crop zones
+			if in_farm:
+				col = col.lerp(Color(0.28, 0.30, 0.18), 0.62)
+				if wx >= -99.0 and wx <= -85.0 and wz >= 29.0 and wz <= 42.0:
+					col = Color(0.30, 0.24, 0.17) # Field A: plowed EW furrows
+				elif wx >= -61.0 and wx <= -45.0 and wz >= 43.0 and wz <= 52.0:
+					col = Color(0.42, 0.37, 0.20) # Field B: golden wheat rows
+				elif wx >= -98.0 and wx <= -74.0 and wz >= 62.0 and wz <= 85.0:
+					col = Color(0.27, 0.22, 0.16) # Field C: vegetable beds
+				elif wx >= -61.0 and wx <= -44.0 and wz >= 62.0 and wz <= 84.0:
+					col = Color(0.36, 0.33, 0.21) # Field D: stubble & hay bales
+			# E4 Riverbank pebbles/mud & water channels
+			if near_bank:
+				col = col.lerp(Color(0.32, 0.29, 0.23), 0.55)
+			if in_ditch:
+				col = Color(0.18, 0.34, 0.42)
+			if in_river:
+				col = Color(0.15, 0.33, 0.44)
 			# Dirt forest trails
-			if trail_w > 0.12:
+			if trail_w > 0.12 and (not in_river or on_bridge):
 				col = col.lerp(Color(0.41, 0.34, 0.24), clampf(trail_w * 0.85, 0.0, 0.85))
 			# Unpaved dirt/gravel road
-			if road_w > 0.08:
+			if road_w > 0.08 and (not in_river or on_bridge):
 				col = col.lerp(Color(0.50, 0.43, 0.33), clampf(road_w * 0.95, 0.0, 0.95))
-			# Paved town asphalt streets (high readability!)
+			# Paved town asphalt streets & depot spur
 			if paved:
 				col = Color(0.32, 0.33, 0.35)
+			# E4 Bridge decks (bright readable crossing bars)
+			if on_bridge:
+				col = Color(0.68, 0.65, 0.58) if paved else Color(0.64, 0.52, 0.36)
 
 			col = Color(col.r * shade, col.g * shade, col.b * shade, 1.0)
 
@@ -180,6 +210,41 @@ func _init_locations() -> void:
 		"kind": "town",
 		"discovered": false
 	})
+	_locations.append({
+		"id": "industrial_depot",
+		"name": "Westgate Depot",
+		"pos": WorldLayout.IND_CENTER,
+		"kind": "industrial_hub",
+		"discovered": false
+	})
+	_locations.append({
+		"id": "oakridge_farms",
+		"name": "Oakridge Farms",
+		"pos": WorldLayout.FARM_CENTER,
+		"kind": "farm_hub",
+		"discovered": false
+	})
+	_locations.append({
+		"id": "bridge_main",
+		"name": "Main Bridge",
+		"pos": Vector2(WorldLayout.BRIDGE_MAIN_X, WorldLayout.BRIDGE_MAIN_Z),
+		"kind": "bridge",
+		"discovered": false
+	})
+	_locations.append({
+		"id": "bridge_ped",
+		"name": "Ped Bridge",
+		"pos": Vector2(WorldLayout.BRIDGE_PED_X, WorldLayout.BRIDGE_PED_Z),
+		"kind": "bridge",
+		"discovered": false
+	})
+	_locations.append({
+		"id": "bridge_farm",
+		"name": "Farm Bridge",
+		"pos": Vector2(WorldLayout.BRIDGE_FARM_X, WorldLayout.BRIDGE_FARM_Z),
+		"kind": "bridge",
+		"discovered": false
+	})
 	for b in _buildings:
 		_locations.append({
 			"id": str(b["id"]),
@@ -235,7 +300,8 @@ func _recompute_discovery() -> void:
 	for loc in _locations:
 		if not bool(loc["discovered"]):
 			var lp: Vector2 = loc["pos"]
-			var rad: float = 28.0 if str(loc["kind"]) == "town" else DISCOVERY_RADIUS
+			var lk: String = str(loc["kind"])
+			var rad: float = 28.0 if (lk == "town" or lk == "industrial_hub" or lk == "farm_hub") else DISCOVERY_RADIUS
 			if focus.distance_to(lp) <= rad:
 				loc["discovered"] = true
 		if bool(loc["discovered"]):
@@ -302,13 +368,23 @@ class _MinimapOverlay:
 		# Shelter footprint (10 m x 8 m at origin)
 		_draw_building_rect(center, map_r, px_per_m, rot, Vector2(0.0, 0.0), Vector2(10.0, 8.0), Color(0.72, 0.68, 0.58, 0.90), true)
 
-		# Actual town building footprints from WorldLayout / TownBuilder
+		# Actual town, industrial & farm building footprints from WorldLayout
 		for b in owner_map._buildings:
 			var bp := Vector2(float(b["cx"]), float(b["cz"]))
 			var bs := Vector2(float(b["w"]), float(b["d"]))
+			var bkind: String = str(b.get("kind", "town"))
 			var is_ent: bool = bool(b.get("enterable", false))
 			var col := Color(0.86, 0.58, 0.30, 0.92) if is_ent else Color(0.62, 0.65, 0.68, 0.85)
+			if bkind == "industrial":
+				col = Color(0.82, 0.68, 0.34, 0.94) if is_ent else Color(0.46, 0.56, 0.62, 0.90)
+			elif bkind == "farm":
+				col = Color(0.76, 0.30, 0.24, 0.94) if is_ent else Color(0.66, 0.44, 0.32, 0.88)
 			_draw_building_rect(center, map_r, px_per_m, rot, bp, bs, col, is_ent)
+
+		# E4 bridge deck crisp outline bars for instant river-crossing navigation
+		_draw_building_rect(center, map_r, px_per_m, rot, Vector2(WorldLayout.BRIDGE_MAIN_X, WorldLayout.BRIDGE_MAIN_Z), Vector2(WorldLayout.BRIDGE_MAIN_HALF_L * 2.0, WorldLayout.BRIDGE_MAIN_HALF_W * 1.9), Color(0.80, 0.78, 0.70, 0.92), true)
+		_draw_building_rect(center, map_r, px_per_m, rot, Vector2(WorldLayout.BRIDGE_PED_X, WorldLayout.BRIDGE_PED_Z), Vector2(WorldLayout.BRIDGE_PED_HALF_L * 2.0, WorldLayout.BRIDGE_PED_HALF_W * 2.2), Color(0.76, 0.62, 0.42, 0.90), true)
+		_draw_building_rect(center, map_r, px_per_m, rot, Vector2(WorldLayout.BRIDGE_FARM_X, WorldLayout.BRIDGE_FARM_Z), Vector2(WorldLayout.BRIDGE_FARM_HALF_L * 2.0, WorldLayout.BRIDGE_FARM_HALF_W * 1.9), Color(0.74, 0.60, 0.40, 0.92), true)
 
 		# Discovery rings / POI dots
 		for loc in owner_map._locations:
@@ -322,6 +398,12 @@ class _MinimapOverlay:
 				draw_circle(pt, 3.6 if not clamped else 2.8, fc)
 			elif kind == "town":
 				draw_arc(pt, 5.2 if not clamped else 3.8, 0.0, TAU, 16, Color(0.96, 0.82, 0.40, 0.90 if disc else 0.58), 1.4, true)
+			elif kind == "industrial_hub":
+				draw_arc(pt, 5.2 if not clamped else 3.8, 0.0, TAU, 16, Color(0.56, 0.78, 0.92, 0.92 if disc else 0.62), 1.4, true)
+			elif kind == "farm_hub":
+				draw_arc(pt, 5.2 if not clamped else 3.8, 0.0, TAU, 16, Color(0.82, 0.64, 0.36, 0.92 if disc else 0.62), 1.4, true)
+			elif kind == "bridge" and not clamped:
+				draw_circle(pt, 2.2, Color(0.92, 0.90, 0.80, 0.88 if disc else 0.65))
 			elif kind == "shelter":
 				draw_circle(pt, 2.8, Color(0.94, 0.90, 0.76, 0.92))
 			elif not clamped and disc:

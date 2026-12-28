@@ -49,6 +49,17 @@ var _drive_count: int = 0
 var _drive_draws_sum: int = 0
 var _drive_speed_sum: float = 0.0
 
+# E4 industrial, farmland & river diagnostic accumulators
+var _ind_ms_sum: float = 0.0
+var _ind_count: int = 0
+var _ind_draws_sum: int = 0
+var _farm_ms_sum: float = 0.0
+var _farm_count: int = 0
+var _farm_draws_sum: int = 0
+var _river_ms_sum: float = 0.0
+var _river_count: int = 0
+var _river_draws_sum: int = 0
+
 var last_stats: Dictionary = {
 	"avg_fps": 0.0,
 	"low_1pct_fps": 0.0,
@@ -113,6 +124,24 @@ func record_frame(
 		_town_ms_sum += clamped_ms
 		_town_draws_sum += draws
 		_town_count += 1
+	elif forest_zone == "industrial":
+		if _ind_count >= 3600:
+			_ind_ms_sum *= 0.5; _ind_draws_sum = int(_ind_draws_sum * 0.5); _ind_count = int(_ind_count * 0.5)
+		_ind_ms_sum += clamped_ms
+		_ind_draws_sum += draws
+		_ind_count += 1
+	elif forest_zone == "farm":
+		if _farm_count >= 3600:
+			_farm_ms_sum *= 0.5; _farm_draws_sum = int(_farm_draws_sum * 0.5); _farm_count = int(_farm_count * 0.5)
+		_farm_ms_sum += clamped_ms
+		_farm_draws_sum += draws
+		_farm_count += 1
+	elif forest_zone == "river":
+		if _river_count >= 3600:
+			_river_ms_sum *= 0.5; _river_draws_sum = int(_river_draws_sum * 0.5); _river_count = int(_river_count * 0.5)
+		_river_ms_sum += clamped_ms
+		_river_draws_sum += draws
+		_river_count += 1
 	elif forest_zone == "open_clearing" or forest_zone == "roadside":
 		if _open_count >= 3600:
 			_open_ms_sum *= 0.5; _open_draws_sum = int(_open_draws_sum * 0.5); _open_trees_sum = int(_open_trees_sum * 0.5); _open_count = int(_open_count * 0.5)
@@ -197,9 +226,28 @@ func start_benchmark() -> void:
 	_open_ms_sum = 0.0; _open_count = 0; _open_draws_sum = 0; _open_trees_sum = 0
 	_dense_ms_sum = 0.0; _dense_count = 0; _dense_draws_sum = 0; _dense_trees_sum = 0
 	_town_ms_sum = 0.0; _town_count = 0; _town_draws_sum = 0
+	_ind_ms_sum = 0.0; _ind_count = 0; _ind_draws_sum = 0
+	_farm_ms_sum = 0.0; _farm_count = 0; _farm_draws_sum = 0
+	_river_ms_sum = 0.0; _river_count = 0; _river_draws_sum = 0
 	_drive_ms_sum = 0.0; _drive_count = 0; _drive_draws_sum = 0; _drive_speed_sum = 0.0
 	if _recorded.size() < MAX_RECORD_SAMPLES:
 		_recorded.resize(MAX_RECORD_SAMPLES)
+
+func get_e4_districts_summary() -> Dictionary:
+	var ind_fps: float = 1000.0 / maxf(_ind_ms_sum / float(maxi(1, _ind_count)), 0.001) if _ind_count > 0 else 0.0
+	var farm_fps: float = 1000.0 / maxf(_farm_ms_sum / float(maxi(1, _farm_count)), 0.001) if _farm_count > 0 else 0.0
+	var river_fps: float = 1000.0 / maxf(_river_ms_sum / float(maxi(1, _river_count)), 0.001) if _river_count > 0 else 0.0
+	return {
+		"industrial_fps": ind_fps,
+		"industrial_samples": _ind_count,
+		"industrial_avg_draws": float(_ind_draws_sum) / float(maxi(1, _ind_count)) if _ind_count > 0 else 0.0,
+		"farm_fps": farm_fps,
+		"farm_samples": _farm_count,
+		"farm_avg_draws": float(_farm_draws_sum) / float(maxi(1, _farm_count)) if _farm_count > 0 else 0.0,
+		"river_fps": river_fps,
+		"river_samples": _river_count,
+		"river_avg_draws": float(_river_draws_sum) / float(maxi(1, _river_count)) if _river_count > 0 else 0.0
+	}
 
 func phase_button_label() -> String:
 	match phase:
@@ -275,8 +323,8 @@ func export_json(scene_config: Dictionary) -> String:
 	var ver_info: Dictionary = Engine.get_version_info()
 	var payload := {
 		"app": "AFTERLANE",
-		"phase": "environment_e3_correction_town_car_minimap",
-		"version": "0.7.1-e3",
+		"phase": "environment_e4_industrial_farms_river",
+		"version": "0.8.0-e4",
 		"engine": "godot_" + str(ver_info.get("string", "4.4.1")),
 		"renderer": "gl_compatibility",
 		"gpu_adapter": RenderingServer.get_video_adapter_name(),
@@ -295,6 +343,7 @@ func export_json(scene_config: Dictionary) -> String:
 		"idle_vs_moving": get_idle_move_summary(),
 		"open_vs_dense_forest": get_forest_zone_summary(),
 		"town_vs_forest_driving": get_town_driving_summary(),
+		"e4_districts": get_e4_districts_summary(),
 		"scene_config": scene_config,
 		"benchmark_phase": phase,
 		"recording_duration_sec": elapsed if phase != "idle" else 0.0,
