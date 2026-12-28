@@ -432,27 +432,32 @@ Inspection of `main.gd`, `world_layout.gd`, `town_builder.gd`, `drivable_car.gd`
 - Preserves E1 (`shelter`, campfire, dirt/gravel road, terrain, `120 s` day/night cycle), E2 (`760` trees / `6` variants, trails, props), E3 (*Millbrook Crossing* `7` buildings, car at `(14.8, 14.1)`, minimap), `survivor.glb`, v0.4.1 21-state idle system, `Bag` drawer, touch controls, and telemetry/JSON export.
 
 ### New Districts, Water & Connectivity (`godot/scripts/e4_world_builder.gd` + `godot/shaders/water_e4.gdshader`)
-- **Batching & Zero-New-Texture Budget:** All E4 geometry batches into **`10` static `SurfaceTool` meshes** (`E4Concrete`, `E4Asphalt`, `E4IndustrialMetal`, `E4TimberStructures`, `E4FarmSiding`, `E4BrickWork`, `E4PaintedProps`, `E4CropFields`, `E4GlassWindows`, `E4UtilityCables`) + **`1` water mesh** (`E4WaterSurface`, **0 samplers**) + **`2` `MultiMeshInstance3D` nodes** (`E4RiverBankRocks` `42` max, `E4ReedsAndWeeds` `140` max, weeds hidden on `Low` preset and distance-capped on `Bal`/`High`) + `4` procedural `5×7` bitmap `ImageTexture` signs. Reuses existing CC0 PBR textures (`0` extra texture files on disk).
+- **Batching & Zero-New-Texture Budget:** All E4 geometry batches into **`10` static `SurfaceTool` meshes** (`E4Concrete`, `E4Asphalt`, `E4IndustrialMetal`, `E4TimberStructures`, `E4FarmSiding`, `E4BrickWork`, `E4PaintedProps`, `E4CropFields`, `E4GlassWindows`, `E4UtilityCables`; glass & cables capped at `visibility_range_end = 115.0 m`, major structures `0.0`) + **`1` water mesh** (`E4WaterSurface`, **0 samplers**) + **`2` `MultiMeshInstance3D` nodes** (`E4RiverBankRocks` `42` max, `E4ReedsAndWeeds` `180` max incl. river/ditch reeds, industrial edge weeds, and `40` farm wild grass patches; weeds hidden on `Low` preset and distance-capped on `Bal`/`High`) + `4` procedural `5×7` bitmap `ImageTexture` signs. Reuses existing CC0 PBR textures (`0` extra texture files on disk).
 - **Industrial Zone (`Westgate Depot`, `x = -104..-44, z = -42..6`, elev `0.90 m`):**
   - Enterable `Factory_Hall` (`(-82, -24)`, `20×12 m`, open `5.6 m` south loading bay + `2.2 m` east door, steel trusses, brick office wall, machinery, rack, crate)
   - `Warehouse_North` (`(-56, -28)`, `14×9 m`), `Gatehouse` (`(-60.5, 2.0)`, `4.2×3.8 m`)
-  - `3` silos/tanks with overhead connecting pipes, `6` shipping containers, `2` static freight trucks (`Truck_0` parked parallel to loading dock at `(-82.5, -14.2)`), perimeter fence with open south drive gate (`x = -72..-64`) and east ped gate (`z = -20..-16`), light poles, bollards, and paved access spur (`x = -68, z = -12..14`).
+  - `3` silos/tanks with overhead connecting pipes, `6` shipping containers, `2` static freight trucks (`Truck_0` parked parallel to loading dock at `(-82.5, -14.2)`), perimeter fence with open south drive gate (`x = -72..-64`) and east ped gate (`z = -20..-16`), light poles, bollards, `4` rusted oil drums (with colliders), `3` wooden pallets, drainage grate at `(-63.6, 6.8)`, and paved access spur (`x = -68, z = -12..14`).
 - **Farmland (`Oakridge Farms`, `x = -102..-42, z = 26..90`, elev `0.65 m`):**
   - Enterable red timber `Barn_Main` (`(-80, 48)`, `14×10 m`, open `4.0 m` east door, stall divider, hay stack)
   - `Grain_Silo` (`(-91.5, 48)`), `Farm_Shed` (`(-80, 35)`, `6×4.6 m`), `Farmhouse` (`(-56, 36)`, `7.6×9.6 m` world footprint)
-  - `4` varied fields: plowed EW furrows (`Field A`), golden NS wheat rows (`Field B`), raised vegetable beds with stakes (`Field C`), harvested stubble with `8` hay bales (`Field D`), plus `2` static tractors and split-rail fences with wide open gates on `x = -68` and `z = 54`.
+  - `4` varied fields: plowed EW furrows (`Field A`), golden NS wheat rows (`Field B`), raised vegetable beds with stakes (`Field C`), harvested stubble with `8` hay bales (`Field D`), `2` static tractors, `40` wild grass patches along fence corners/margins, and split-rail fences with `add_wall_box(...)` colliders and wide open gates on `x = -68`, `z = 54`, and the ditch exit.
+- **Roadside Transition & Polish (`_build_e4_roadside_details`):**
+  - `2` abandoned roadside wrecks (sedan at `(-42.0, road_center_z(-42)+5.8)` and pickup at `(-62.6, 75.0)`) with wall-box colliders.
+  - `4` damaged asphalt patches & cracked slabs on the west bridge approach and depot spur.
+  - `8` utility poles with drooping 3-segment catenary cables connecting Main Bridge west approach → `(-62.0, 5.8)` → Westgate Depot and branching south to Oakridge Farms.
+  - `4` procedural `5×7` bitmap signs verified `4.09–9.03 m` clear of `road_center_z(x)` (`SignWestgate`, `SignOakridge`, `SignBridge`, `SignDepotDir`).
 - **River & Irrigation Ditch (`Millbrook Creek`):**
-  - Carved riverbed (`0.85–0.92 m` below `WATER_LEVEL = -0.35 m`) + east-west farm ditch (`z = 57.5, x = -100..-24.2`).
+  - Carved riverbed (`0.85–0.92 m` below `WATER_LEVEL = -0.35 m`) + east-west farm ditch (`z = 57.5, x = -100..-24.2`) with concrete culvert headwalls and corrugated pipe at `(-68.0, 57.5)`.
   - `water_e4.gdshader`: GLES3 `blend_mix` procedural ripples with view-space normal shimmer, `COLOR.r` flow switch (river `+Z` vs ditch `+X`), soft shoreline foam/fade, **0 texture samplers**.
 - **Bridges & Unified Support Height:**
-  - `WorldLayout.sample_support_height(x, z) = maxf(sample_height(x, z), bridge_deck_height(x, z))` prevents recursive calls and ensures both on-foot player and drivable car cross all bridges seamlessly.
+  - `WorldLayout.sample_support_height(x, z) = maxf(sample_height(x, z), bridge_deck_height(x, z))` prevents recursive calls and is used by `main.gd` (player), `WorldLayout.clamp_camera_pos` (camera stays above bridge decks), and `drivable_car.gd` (4 wheels, slope, spawn, exit, recover).
 
 | Bridge | Type | Center `(x, z)` | River Error | Water Clearance | Ramp Pitch (W / E) | Max `0.25 m` Step |
 |---|---|---|---:|---:|---:|---:|
 | `Main Bridge` | Drivable concrete/steel | `(-24.27, 13.58)` | `+0.00 m` | `1.20 m` | `10.9° / 10.9°` | `0.048 m` |
 | `Ped Bridge` | Timber footbridge (bollards) | `(-32.71, -18.0)` | `-0.00 m` | `1.07 m` | `1.5° / 0.5°` | `0.048 m` |
 | `Farm Bridge` | Drivable timber | `(-23.76, 54.0)` | `-0.00 m` | `1.25 m` | `0.0° / 0.0°` | `0.000 m` |
-| `Ditch Culvert` | Timber deck on farm lane | `(-68.0, 57.5)` | N/A | `1.06 m` | Flat deck | N/A |
+| `Ditch Culvert` | Timber deck + pipe/headwalls | `(-68.0, 57.5)` | N/A | `1.06 m` | Flat deck | N/A |
 
 ### Static Verification Bugs Caught & Fixed
 1. **`Farm Bridge` steep approach (`29.6° / 28.4°` → `0.0°`):** Added smooth grading for the east-west farm connector corridor (`z = 54, x = -48..2`) before carving the creek and raised `BRIDGE_FARM_Y` from `0.70` to `0.90 m`.
@@ -460,13 +465,16 @@ Inspection of `main.gd`, `world_layout.gd`, `town_builder.gd`, `drivable_car.gd`
 3. **`Factory_Hall` / `Truck_0` overlap (`0.10 m` → `0` overlaps):** Repositioned `Truck_0` to `(-82.5, y, -14.2)` rotated `90°` parallel to the loading bay.
 4. **`Farmhouse` minimap orientation:** Swapped `register_building_meta` footprint from `(9.6, 7.6)` to `(7.6, 9.6)` to match `-90°` Y rotation.
 5. **Cylinder/cone winding & shader normal space:** Switched `_add_cyl`/`_add_cone_roof` to explicit CW vertex ordering and transformed `water_e4.gdshader` ripple normal offset into view space (`VIEW_MATRIX`).
+6. **Junction utility pole & signs inside curving road:** At `x = -63.0`, `road_center_z(-63.0) = 10.56` (asphalt edge `7.36..13.76`). Simulated car routing flagged a pole at `(-63, 9.8)`; relocated junction pole to `(-62.0, 5.8)`, `SignWestgate` to `(-60.8, 6.5)`, `SignDepotDir` to `(-62.0, 15.6)`, and depot grate to `(-63.6, 6.8)`.
+7. **Simulated Python route & collision suite (NOT Godot runtime):** All 4 drivable routes passed with `blocked=0` (`Main Rd + Main Bridge 14.8→-68.0`: `min_support_y=0.00m`; `Depot spur -68, 14→-14`: `0.09m`; `Farm lane + culvert -68, 14→78`: `0.03m`; `Farm East Link + Farm Bridge -68→12, z=54`: `0.67m`), `Ped Bridge` bollard blocks car / passes player, farm fence rail wall boxes block car, and `Factory_Hall`/`Barn_Main` doorways pass player.
 
 ### Honest E3.1 vs E4 Comparison
 | Metric | v0.7.1-e3 | v0.8.0-e4 | Notes |
 |---|---|---|---|
 | Districts | Town (`Millbrook Crossing`) + E1/E2 | **+ Industrial (`Westgate Depot`) + Farm (`Oakridge Farms`) + River (`Millbrook Creek`)** | All connected by paved/dirt roads |
 | Registered buildings | `7` town (`3` enterable) | **`13` (`+3` ind, `+3` farm; `5` enterable total)** | `0` overlaps across buildings & large props |
-| Bridges & water | None | **`3` bridges + ditch culvert + `0`-sampler shader** | Unified `sample_support_height` |
+| Bridges & water | None | **`3` bridges + ditch culvert/pipe + `0`-sampler shader** | Unified `sample_support_height` (incl. camera) |
+| Roadside details | Town only | **+ `2` wrecks, `4` damaged asphalt patches, `8` poles/cables, drums/pallets, `40` wild grass patches** | Farm fence rail colliders added |
 | Extra texture files on disk | Baseline | **`0` added** | Reuses CC0 PBR textures + bitmap signs |
 | Minimap | Town/roads/car/POIs | **+ River, ditch, ind yard, 4 crop fields, bridges, 5 POIs** | Still baked `256×256` (no 2nd `Camera3D`) |
 | Telemetry | `town_vs_forest_driving` | **+ `e4_districts` (`industrial`, `farm`, `river`) & `E4:` HUD line** | `Perf` panel `283 px` clear of vitals |
@@ -474,13 +482,13 @@ Inspection of `main.gd`, `world_layout.gd`, `town_builder.gd`, `drivable_car.gd`
 
 ### Known Limitations & Redmi Note 7 Pro Test Checklist
 - Godot `4.4.1` is **not installed locally** — no local engine render, screenshots, or APK export exist. **`v0.8.0-e4` has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.**
-- Static freight trucks, tractors, silos, and crop rows are non-interactive environmental props; farm split-rail fences currently place colliders on posts (`4.2 m` spacing) rather than full rail wall boxes.
+- Static freight trucks, tractors, roadside wrecks, silos, oil drums, pallets, and crop rows are non-interactive environmental props.
 - River water shader uses procedural ripples without planar reflections or screen-space refraction (intentional Adreno 612 performance choice).
 - **Device test checklist:**
   1. Run **Actions → Build Godot 4 Android Debug APK** (`versionCode 10`, `0.8.0-e4`) and install `afterlane-godot-debug.apk`.
   2. Verify spawn view still shows campfire, car at `(14.8, 14.1)`, and *Millbrook Crossing* cleanly.
-  3. Drive west over **Main Bridge** (`x = -24.27`), confirm smooth ramp entry/exit, no sinking or snagging, then turn north onto the paved **Westgate Depot** spur (`x = -68`), enter `Factory_Hall`, and check yard clearances around trucks/containers.
-  4. Drive south along **Oakridge Farms** lane across the ditch culvert, inspect `Barn_Main` (walk inside), `Farmhouse`, 4 distinct fields, hay bales, and tractors; drive east across **Farm Bridge** (`z = 54`) back toward town.
+  3. Drive west over **Main Bridge** (`x = -24.27`), confirm smooth ramp entry/exit, camera stays above deck, no sinking or snagging, then turn north onto the paved **Westgate Depot** spur (`x = -68`), enter `Factory_Hall`, and check yard clearances around trucks/containers/drums.
+  4. Drive south along **Oakridge Farms** lane across the ditch culvert, inspect `Barn_Main` (walk inside), `Farmhouse`, 4 distinct fields, hay bales, wild grass patches, tractors, and solid fence rails; drive east across **Farm Bridge** (`z = 54`) back toward town.
   5. Walk across **Ped Bridge** (`z = -18`) and confirm car stays blocked by bollards; test wading off-bridge into shallow river (`water` drag slows car cleanly) and `Recover` onto nearest road.
   6. Verify minimap shows river, ditch, 3 bridges, depot, 4 crop field tones, and building footprints during zoom (`-`/`+`), `N`/`H` rotation, and `×`/`Map` collapse.
   7. Check `Qual: Low / Bal / High` presets (`E4ReedsAndWeeds` hides on `Low`), toggle `Perf`, and export `JSON` to record real Adreno 612 metrics across `town`, `industrial`, `farm`, and `river`.

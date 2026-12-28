@@ -1291,7 +1291,7 @@ func clamp_camera_pos(focus: Vector3, desired: Vector3) -> Vector3:
 				if d2 < rad * rad and result.y < sample_height(float(item["x"]), float(item["z"])) + 2.2:
 					result.x = float(item["x"]) + (ox / maxf(sqrt(d2), 0.001)) * rad
 					result.z = float(item["z"]) + (oz / maxf(sqrt(d2), 0.001)) * rad
-	var ground_y: float = sample_height(result.x, result.z) + 0.45
+	var ground_y: float = sample_support_height(result.x, result.z) + 0.45
 	if result.y < ground_y:
 		result.y = ground_y
 	return result

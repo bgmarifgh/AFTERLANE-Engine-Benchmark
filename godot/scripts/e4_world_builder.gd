@@ -106,7 +106,7 @@ static func _add_cone_roof(st: SurfaceTool, center_base: Vector3, radius: float,
 		var nrm := Vector3(cos(mid_a) * height, radius * 0.6, sin(mid_a) * height).normalized()
 		MeshFactory._add_tri_uv(st, apex, Vector2(0.5, 0.0), p0, Vector2(0.0, 1.0), p1, Vector2(1.0, 1.0), nrm, col)
 
-static func _add_committed(parent: Node3D, node_name: String, st: SurfaceTool, mat: Material, cast_shadow: bool, needs_tangents: bool = true) -> int:
+static func _add_committed(parent: Node3D, node_name: String, st: SurfaceTool, mat: Material, cast_shadow: bool, needs_tangents: bool = true, vis_end: float = 0.0) -> int:
 	if needs_tangents:
 		st.generate_tangents()
 	var mesh: ArrayMesh = st.commit()
@@ -118,7 +118,7 @@ static func _add_committed(parent: Node3D, node_name: String, st: SurfaceTool, m
 	mi.mesh = mesh
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 0.0 # Never cull major district structures by origin distance
+	mi.visibility_range_end = vis_end # 0.0 = never cull major district structures by origin distance
 	parent.add_child(mi)
 	return 1
 
@@ -180,6 +180,9 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	# 4. Farmland — Oakridge Farms (x=-102..-42, z=26..90)
 	var farm_count: int = _build_farmland(layout, st_conc, st_side, st_wood, st_metal, st_paint, st_field, st_glass)
 
+	# 4b. E4 Roadside & environmental detail (abandoned roadside vehicles, damaged asphalt, utility poles + cables, culvert pipe, debris)
+	_build_e4_roadside_details(layout, st_conc, st_asph, st_metal, st_wood, st_paint, st_glass, st_cable)
+
 	# Commit static batched district meshes (shadow casting limited to primary structures!)
 	var meshes_created: int = 0
 	meshes_created += _add_committed(root, "E4Concrete", st_conc, mat_conc, false, true)
@@ -190,17 +193,17 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	meshes_created += _add_committed(root, "E4BrickWork", st_brick, mat_brick, true, true)
 	meshes_created += _add_committed(root, "E4PaintedProps", st_paint, mat_paint, true, false)
 	meshes_created += _add_committed(root, "E4CropFields", st_field, mat_field, false, false)
-	meshes_created += _add_committed(root, "E4GlassWindows", st_glass, mat_glass, false, false)
-	meshes_created += _add_committed(root, "E4UtilityCables", st_cable, mat_cable, false, false)
+	meshes_created += _add_committed(root, "E4GlassWindows", st_glass, mat_glass, false, false, 115.0)
+	meshes_created += _add_committed(root, "E4UtilityCables", st_cable, mat_cable, false, false, 115.0)
 
 	# 5. MultiMesh riverbank boulders & reclaiming reeds/weeds (visibility-capped for Adreno 612!)
 	var bank_nodes: Array[MultiMeshInstance3D] = _build_river_banks_and_weeds(root, layout, rock_tex)
 
 	# 6. Crisp procedural weathered signs (0 external PNG bloat)
-	_add_proc_sign(root, "SignWestgate", "WESTGATE DEPOT", Vector3(-62.5, WorldLayout.sample_height(-62.5, 9.2) + 1.85, 9.2), Vector2(3.6, 1.0), 0.0, Color(0.18, 0.24, 0.26), Color(0.92, 0.80, 0.36))
+	_add_proc_sign(root, "SignWestgate", "WESTGATE DEPOT", Vector3(-60.8, WorldLayout.sample_height(-60.8, 6.5) + 1.85, 6.5), Vector2(3.6, 1.0), 0.0, Color(0.18, 0.24, 0.26), Color(0.92, 0.80, 0.36))
 	_add_proc_sign(root, "SignOakridge", "OAKRIDGE FARMS", Vector3(-62.5, WorldLayout.sample_height(-62.5, 19.6) + 1.75, 19.6), Vector2(3.4, 0.95), PI, Color(0.30, 0.16, 0.12), Color(0.95, 0.89, 0.72))
 	_add_proc_sign(root, "SignBridge", "BRIDGE", Vector3(-13.8, WorldLayout.sample_height(-13.8, 9.4) + 1.65, 9.4), Vector2(2.2, 0.75), -PI * 0.5, Color(0.76, 0.56, 0.16), Color(0.10, 0.10, 0.10))
-	_add_proc_sign(root, "SignDepotDir", "DEPOT", Vector3(-63.0, WorldLayout.sample_height(-63.0, 11.4) + 1.55, 11.4), Vector2(1.9, 0.65), PI * 0.5, Color(0.18, 0.32, 0.24), Color(0.92, 0.92, 0.88))
+	_add_proc_sign(root, "SignDepotDir", "DEPOT", Vector3(-62.0, WorldLayout.sample_height(-62.0, 15.6) + 1.55, 15.6), Vector2(1.9, 0.65), PI * 0.5, Color(0.18, 0.32, 0.24), Color(0.92, 0.92, 0.88))
 
 	return {
 		"instantiated": meshes_created >= 8 and water_ok,
@@ -672,8 +675,112 @@ static func _build_farmland(
 		var rxf := Transform3D(Basis(Vector3.UP, yaw), mid)
 		_add_box(st_wood, rxf, Vector3(0.0, 0.42, 0.0), Vector3(0.08, 0.11, length), Color(0.66, 0.56, 0.44), 2.2)
 		_add_box(st_wood, rxf, Vector3(0.0, 0.88, 0.0), Vector3(0.08, 0.11, length), Color(0.64, 0.54, 0.42), 2.2)
+		var half_len: float = length * 0.5
+		if absf(ab.x) > absf(ab.z):
+			layout.add_wall_box(mid.x, mid.z, half_len, 0.16)
+		else:
+			layout.add_wall_box(mid.x, mid.z, 0.16, half_len)
 
 	return 3
+
+static func _build_e4_roadside_details(
+	layout: WorldLayout,
+	st_conc: SurfaceTool,
+	st_asph: SurfaceTool,
+	st_metal: SurfaceTool,
+	st_wood: SurfaceTool,
+	st_paint: SurfaceTool,
+	st_glass: SurfaceTool,
+	st_cable: SurfaceTool
+) -> void:
+	# 1. Abandoned roadside vehicles (pulled cleanly off driving lanes!)
+	var w1_z: float = WorldLayout.road_center_z(-42.0) + 5.8
+	_add_roadside_wreck(layout, st_paint, st_glass, Vector3(-42.0, WorldLayout.sample_height(-42.0, w1_z), w1_z), PI * 0.5 + 0.14, Color(0.42, 0.40, 0.34), false)
+	var w2_x: float = WorldLayout.FARM_ROAD_X + 5.4
+	_add_roadside_wreck(layout, st_paint, st_glass, Vector3(w2_x, WorldLayout.sample_height(w2_x, 75.0), 75.0), -0.18, Color(0.36, 0.28, 0.24), true)
+
+	# 2. Damaged road surface patches & cracked slabs (west bridge approach + depot access spur)
+	var patches := [
+		Vector3(-42.0, 0.0, WorldLayout.road_center_z(-42.0) - 1.1),
+		Vector3(-53.5, 0.0, WorldLayout.road_center_z(-53.5) + 0.9),
+		Vector3(-68.0 - 1.2, 0.0, 6.2),
+		Vector3(-68.0 + 1.1, 0.0, -3.5)
+	]
+	for pp in patches:
+		var gy: float = WorldLayout.sample_height(pp.x, pp.z)
+		_add_box(st_asph, Transform3D(Basis(Vector3.UP, 0.18), Vector3(pp.x, gy + 0.025, pp.z)), Vector3.ZERO, Vector3(2.8, 0.05, 1.9), Color(0.36, 0.34, 0.32), 1.6)
+		_add_box(st_conc, Transform3D(Basis(Vector3.UP, -0.12), Vector3(pp.x + 0.8, gy + 0.032, pp.z + 0.3)), Vector3.ZERO, Vector3(1.1, 0.04, 0.85), Color(0.60, 0.58, 0.54), 1.2)
+
+	# 3. Drainage culvert concrete headwall & corrugated pipe at ditch crossing + depot spur ditch grate
+	var d_y: float = WorldLayout.WATER_LEVEL + 0.10
+	_add_box(st_conc, Transform3D.IDENTITY, Vector3(WorldLayout.FARM_ROAD_X - 3.6, d_y + 0.15, WorldLayout.DITCH_Z), Vector3(0.45, 0.95, 2.2), Color(0.66, 0.65, 0.62), 1.6)
+	_add_box(st_conc, Transform3D.IDENTITY, Vector3(WorldLayout.FARM_ROAD_X + 3.6, d_y + 0.15, WorldLayout.DITCH_Z), Vector3(0.45, 0.95, 2.2), Color(0.66, 0.65, 0.62), 1.6)
+	_add_box(st_metal, Transform3D.IDENTITY, Vector3(WorldLayout.FARM_ROAD_X, d_y + 0.05, WorldLayout.DITCH_Z), Vector3(7.6, 0.62, 0.62), Color(0.38, 0.34, 0.32), 1.8)
+	_add_box(st_conc, Transform3D.IDENTITY, Vector3(-63.6, WorldLayout.sample_height(-63.6, 6.8) + 0.06, 6.8), Vector3(1.2, 0.14, 1.8), Color(0.62, 0.60, 0.58), 1.2)
+
+	# 4. Utility poles & drooping overhead cables linking Main Bridge -> Westgate Depot -> Oakridge Farms
+	var pole_pts: Array[Vector2] = [
+		Vector2(-38.0, WorldLayout.road_center_z(-38.0) - 5.2),
+		Vector2(-52.5, WorldLayout.road_center_z(-52.5) - 5.2),
+		Vector2(-62.0, 5.8),
+		Vector2(-63.0, -4.5),
+		Vector2(-63.0, -18.5)
+	]
+	var farm_poles: Array[Vector2] = [
+		Vector2(-62.0, 5.8),
+		Vector2(-63.0, 24.5),
+		Vector2(-63.0, 40.0),
+		Vector2(-63.0, 52.0)
+	]
+	var drawn_poles: Dictionary = {}
+	for group in [pole_pts, farm_poles]:
+		for i in range(group.size()):
+			var pp: Vector2 = group[i]
+			var key := "%d_%d" % [int(pp.x), int(pp.y)]
+			var gy: float = WorldLayout.sample_height(pp.x, pp.y)
+			if not drawn_poles.has(key):
+				drawn_poles[key] = true
+				_add_box(st_wood, Transform3D.IDENTITY, Vector3(pp.x, gy + 3.6, pp.y), Vector3(0.24, 7.6, 0.24), Color(0.48, 0.40, 0.32), 2.0)
+				_add_box(st_wood, Transform3D.IDENTITY, Vector3(pp.x, gy + 6.9, pp.y), Vector3(1.9, 0.16, 0.16), Color(0.44, 0.36, 0.28), 1.4)
+				layout.add_prop_collider(pp.x, pp.y, 0.24)
+			if i > 0:
+				var prev: Vector2 = group[i - 1]
+				var pgy: float = WorldLayout.sample_height(prev.x, prev.y)
+				var a := Vector3(prev.x, pgy + 6.95, prev.y)
+				var b := Vector3(pp.x, gy + 6.95, pp.y)
+				for seg in range(3):
+					var t0: float = float(seg) / 3.0
+					var t1: float = float(seg + 1) / 3.0
+					var q0: Vector3 = a.lerp(b, t0) - Vector3(0.0, sin(t0 * PI) * 0.55, 0.0)
+					var q1: Vector3 = a.lerp(b, t1) - Vector3(0.0, sin(t1 * PI) * 0.55, 0.0)
+					var ab: Vector3 = q1 - q0
+					var mid: Vector3 = (q0 + q1) * 0.5
+					var yaw: float = atan2(ab.x, ab.z)
+					var pitch: float = -atan2(ab.y, Vector2(ab.x, ab.z).length())
+					var cxf := Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch), mid)
+					_add_box(st_cable, cxf, Vector3.ZERO, Vector3(0.045, 0.045, ab.length() + 0.05), Color.BLACK, 1.0)
+
+	# 5. Scattered weathered industrial yard debris (pallets & oil drums, well clear of driving lanes)
+	var iy: float = WorldLayout.IND_TARGET_ELEV
+	for drum_pt in [Vector2(-58.2, -11.5), Vector2(-58.8, -12.1), Vector2(-76.2, -17.0), Vector2(-91.2, -18.5)]:
+		var col_d := Color(0.46, 0.22, 0.18) if int(drum_pt.x) % 2 == 0 else Color(0.24, 0.34, 0.40)
+		_add_cyl(st_metal, Vector3(drum_pt.x, iy, drum_pt.y), 0.30, 0.30, 0.88, 8, col_d)
+		layout.add_prop_collider(drum_pt.x, drum_pt.y, 0.34)
+	for pal_pt in [Vector3(-60.0, iy + 0.08, -15.2), Vector3(-73.5, iy + 0.08, -22.2), Vector3(-73.5, iy + 0.24, -22.2)]:
+		_add_box(st_wood, Transform3D(Basis(Vector3.UP, 0.22), pal_pt), Vector3.ZERO, Vector3(1.25, 0.15, 1.05), Color(0.62, 0.52, 0.38), 1.2)
+
+static func _add_roadside_wreck(layout: WorldLayout, st_paint: SurfaceTool, st_glass: SurfaceTool, pos: Vector3, rot_y: float, body_col: Color, is_pickup: bool) -> void:
+	var xf := Transform3D(Basis(Vector3.UP, rot_y), pos)
+	_add_box(st_paint, xf, Vector3(0.0, 0.56, 0.0), Vector3(1.78, 0.58, 4.15 if is_pickup else 3.90), body_col, 2.0)
+	_add_box(st_paint, xf, Vector3(0.0, 1.12, -0.35 if is_pickup else 0.10), Vector3(1.52, 0.54, 1.55 if is_pickup else 2.05), body_col.darkened(0.08), 1.8)
+	_add_box(st_glass, xf, Vector3(0.0, 1.14, 0.45 if is_pickup else 1.14), Vector3(1.38, 0.42, 0.05), Color.WHITE, 1.0)
+	if is_pickup:
+		_add_box(st_paint, xf, Vector3(0.0, 0.72, 1.18), Vector3(1.56, 0.22, 1.58), Color(0.32, 0.22, 0.16), 1.6)
+	var tire_c := Color(0.10, 0.10, 0.11)
+	for sx in [-0.88, 0.88]:
+		for wz in [-1.25, 1.25]:
+			_add_box(st_paint, xf, Vector3(sx, 0.30, wz), Vector3(0.24, 0.60, 0.60), tire_c, 1.0)
+	_add_wall_box(layout, xf, 0.0, 0.0, 0.96, 2.15)
 
 static func _add_tractor(layout: WorldLayout, st_paint: SurfaceTool, st_metal: SurfaceTool, pos: Vector3, rot_y: float, body_col: Color) -> void:
 	var xf := Transform3D(Basis(Vector3.UP, rot_y), pos)
@@ -740,7 +847,7 @@ static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock
 	weed_mm.transform_format = MultiMesh.TRANSFORM_3D
 	weed_mm.mesh = weed_st.commit()
 	var w_pts: Array[Transform3D] = []
-	for i in range(140):
+	for i in range(180):
 		var x: float = 0.0; var z: float = 0.0; var sy: float = 1.0
 		if i < 95:
 			# Riverbank & ditch reeds
@@ -748,7 +855,7 @@ static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock
 			var s_dir: float = -1.0 if (i % 2 == 0) else 1.0
 			x = WorldLayout.river_center_x(z) + s_dir * (WorldLayout.river_half_width(z) + rng.range_float(-0.5, 1.8))
 			sy = rng.range_float(0.85, 1.55)
-		else:
+		elif i < 140:
 			# Reclaiming weeds along industrial yard edges (avoiding building interiors)
 			x = rng.range_float(-102.0, -45.0)
 			z = rng.range_float(-40.0, 4.0)
@@ -757,6 +864,15 @@ static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock
 			if x > -64.0 and x < -48.0 and z > -33.5 and z < -22.5:
 				continue
 			sy = rng.range_float(0.65, 1.15)
+		else:
+			# Wild grass patches reclaiming farm fence corners & field margins
+			x = rng.range_float(-99.0, -45.0)
+			z = rng.range_float(28.5, 86.0)
+			if absf(x - WorldLayout.FARM_ROAD_X) < 4.5 or absf(z - WorldLayout.FARM_EAST_LINK_Z) < 4.0:
+				continue
+			if x > -89.0 and x < -71.0 and z > 41.0 and z < 55.0:
+				continue
+			sy = rng.range_float(0.70, 1.25)
 		if WorldLayout.is_on_bridge(x, z) or WorldLayout.road_factor(x, z) > 0.25:
 			continue
 		var gy: float = WorldLayout.sample_height(x, z)
