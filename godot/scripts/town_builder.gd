@@ -214,16 +214,22 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	_build_exterior_shed(layout, st_wood, st_roof, st_conc, Vector3(28.0, ty, 5.0), 0.0)
 	layout.register_building_meta("shed_store", "Shed", 28.0, 5.0, 5.8, 4.8, "shed", false)
 
+	# 5b. Expanded Millbrook District — fills out the town silhouette & highway corridor (zero extra draw calls!)
+	_build_town_expansion(layout, root, st_conc, st_asph, st_side, st_brick, st_wood, st_roof, st_glass, st_paint, st_cable)
+
 	# 6. Yard Fences, Garden Walls & Open Driveway Gates
 	_build_fences_and_walls(layout, st_wood, st_conc)
 
 	# 7. Utility Poles, Streetlight Hoods & Overhead Catenary Cables
 	_build_poles_and_cables(layout, st_wood, st_roof, st_cable)
 
-	# 8. 3 Abandoned Parked Vehicle Wrecks along town curbs & garage apron
+	# 8. Abandoned Parked Vehicle Wrecks along town curbs, garage apron & expanded blocks
 	_build_parked_wreck(layout, st_paint, st_glass, Vector3(32.5, ty, 10.6), -0.18, Color(0.32, 0.36, 0.28), false) # Rusted olive sedan
 	_build_parked_wreck(layout, st_paint, st_glass, Vector3(73.0, ty, 21.8), PI + 0.10, Color(0.24, 0.29, 0.38), false) # Faded navy hatchback
 	_build_parked_wreck(layout, st_paint, st_glass, Vector3(77.5, ty, 11.45), 0.24, Color(0.42, 0.22, 0.20), true) # Oxidized maroon pickup
+	_build_parked_wreck(layout, st_paint, st_glass, Vector3(60.2, WorldLayout.sample_height(60.2, -5.6), -5.6), -0.35, Color(0.44, 0.40, 0.30), false) # Motel alley beige sedan
+	_build_parked_wreck(layout, st_paint, st_glass, Vector3(95.2, WorldLayout.sample_height(95.2, 22.8), 22.8), PI * 0.5 + 0.12, Color(0.26, 0.34, 0.32), true) # Service station pickup
+	_build_parked_wreck(layout, st_paint, st_glass, Vector3(38.0, WorldLayout.sample_height(38.0, 38.8), 38.8), 0.42, Color(0.38, 0.26, 0.24), false) # South lane rusted coupe
 
 	# Commit batched town meshes (9 static draws for the ENTIRE town; no origin-distance culling!)
 	var mesh_count: int = 0
@@ -254,9 +260,9 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 		"meshes_created": mesh_count,
 		"textures_loaded": tex_loaded,
 		"enterable_buildings": 3,
-		"exterior_buildings": 4,
+		"exterior_buildings": 12,
 		"total_buildings": layout.buildings_meta.size(),
-		"parked_wrecks": 3,
+		"parked_wrecks": 6,
 		"utility_poles": 10,
 		"wet_mats": [
 			{"mat": mat_asphalt, "wet_rough": 0.24, "darken": 0.64},
@@ -710,3 +716,209 @@ static func _add_stop_sign(parent: Node3D, layout: WorldLayout, node_name: Strin
 	sign_m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(sign_m)
 	layout.add_prop_collider(base_pos.x, base_pos.z, 0.14)
+
+static func _build_town_expansion(
+	layout: WorldLayout,
+	_root: Node3D,
+	st_conc: SurfaceTool,
+	st_asph: SurfaceTool,
+	st_side: SurfaceTool,
+	st_brick: SurfaceTool,
+	st_wood: SurfaceTool,
+	st_roof: SurfaceTool,
+	st_glass: SurfaceTool,
+	st_paint: SurfaceTool,
+	st_cable: SurfaceTool
+) -> void:
+	## Adds 8 exterior landmark structures, elevated water tower, bus stop shelter,
+	## and grounded street props (dumpsters, benches, crates, mailboxes, planters, shrubs).
+	## Every footprint sits strictly outside main/cross road lanes and registers colliders + minimap meta.
+
+	# 1. Hardware Store (brick storefront north-west block, facing south toward House A lane)
+	var hw_p := Vector3(34.0, WorldLayout.sample_height(34.0, -13.0), -13.0)
+	var hw_xf := Transform3D(Basis.IDENTITY, hw_p)
+	_add_oriented_box(st_conc, hw_xf, Vector3(0.0, -0.55, 0.0), Vector3(12.8, 1.5, 8.2), Color(0.76, 0.74, 0.70), 2.4)
+	_add_oriented_box(st_brick, hw_xf, Vector3(0.0, 2.1, 0.0), Vector3(12.0, 4.1, 7.6), Color(0.84, 0.76, 0.72), 2.6)
+	_add_oriented_box(st_conc, hw_xf, Vector3(0.0, 4.45, 3.85), Vector3(12.3, 0.85, 0.36), Color(0.78, 0.76, 0.72), 2.4)
+	_add_oriented_box(st_roof, hw_xf, Vector3(0.0, 4.22, 0.0), Vector3(12.4, 0.22, 8.0), Color(0.62, 0.56, 0.52), 2.8)
+	_add_oriented_box(st_roof, hw_xf, Vector3(0.0, 2.75, 4.55), Vector3(11.6, 0.14, 1.6), Color(0.56, 0.38, 0.30), 2.2)
+	_add_oriented_box(st_wood, hw_xf, Vector3(0.0, 1.15, 3.84), Vector3(1.8, 2.25, 0.12), Color(0.52, 0.44, 0.36), 1.4)
+	_add_oriented_box(st_glass, hw_xf, Vector3(-3.4, 1.68, 3.84), Vector3(3.2, 1.5, 0.05), Color.WHITE, 1.0)
+	_add_oriented_box(st_glass, hw_xf, Vector3( 3.4, 1.68, 3.84), Vector3(3.2, 1.5, 0.05), Color.WHITE, 1.0)
+	_add_oriented_box(st_paint, hw_xf, Vector3(-4.2, 2.55, 4.35), Vector3(2.8, 0.60, 0.12), Color(0.24, 0.36, 0.42), 1.4)
+	_add_wall_box_world(layout, hw_xf, 0.0, 0.0, 6.2, 4.0)
+	layout.register_building_meta("hardware_store", "Hardware", hw_p.x, hw_p.z, 12.0, 7.6, "shop", false)
+
+	# 2. Pineview Motel (2-story weathered wing north-east block)
+	var mt_p := Vector3(66.0, WorldLayout.sample_height(66.0, -12.2), -12.2)
+	var mt_xf := Transform3D(Basis.IDENTITY, mt_p)
+	_add_oriented_box(st_conc, mt_xf, Vector3(0.0, -0.58, 0.4), Vector3(16.8, 1.56, 8.6), Color(0.76, 0.75, 0.72), 2.8)
+	_add_oriented_box(st_side, mt_xf, Vector3(0.0, 2.85, 0.0), Vector3(16.0, 5.6, 6.8), Color(0.82, 0.80, 0.74), 2.8)
+	_add_oriented_box(st_roof, mt_xf, Vector3(0.0, 5.82, 0.35), Vector3(16.6, 0.28, 7.9), Color(0.56, 0.50, 0.46), 3.0)
+	# Second-story walkway balcony + posts + rails
+	_add_oriented_box(st_conc, mt_xf, Vector3(0.0, 2.85, 4.05), Vector3(16.0, 0.18, 1.5), Color(0.74, 0.72, 0.68), 2.6)
+	_add_oriented_box(st_cable, mt_xf, Vector3(0.0, 3.82, 4.72), Vector3(16.0, 0.08, 0.08), Color.BLACK, 1.0)
+	for mx in [-7.2, -3.6, 0.0, 3.6, 7.2]:
+		_add_oriented_box(st_wood, mt_xf, Vector3(mx, 2.85, 4.72), Vector3(0.16, 5.7, 0.16), Color(0.52, 0.46, 0.40), 1.4)
+		# Room doors & windows on both levels
+		if absf(mx) < 6.0:
+			_add_oriented_box(st_paint, mt_xf, Vector3(mx + 1.1, 1.12, 3.44), Vector3(0.95, 2.1, 0.10), Color(0.32, 0.44, 0.42), 1.2)
+			_add_oriented_box(st_paint, mt_xf, Vector3(mx + 1.1, 4.02, 3.44), Vector3(0.95, 2.1, 0.10), Color(0.32, 0.44, 0.42), 1.2)
+			_add_oriented_box(st_glass, mt_xf, Vector3(mx + 2.35, 1.55, 3.44), Vector3(1.1, 1.05, 0.05), Color.WHITE, 1.0)
+			_add_oriented_box(st_glass, mt_xf, Vector3(mx + 2.35, 4.45, 3.44), Vector3(1.1, 1.05, 0.05), Color.WHITE, 1.0)
+	_add_wall_box_world(layout, mt_xf, 0.0, 0.0, 8.2, 3.8)
+	layout.register_building_meta("motel_row", "Motel", mt_p.x, mt_p.z, 16.0, 6.8, "public", false)
+
+	# 3. Post Office / Clinic (east highway north shoulder, facing south to road)
+	var po_p := Vector3(93.5, WorldLayout.sample_height(93.5, 6.8), 6.8)
+	var po_xf := Transform3D(Basis.IDENTITY, po_p)
+	_add_oriented_box(st_conc, po_xf, Vector3(0.0, -0.58, 0.4), Vector3(11.0, 1.56, 8.6), Color(0.80, 0.78, 0.74), 2.4)
+	_add_oriented_box(st_brick, po_xf, Vector3(0.0, 2.05, 0.0), Vector3(10.2, 3.9, 7.6), Color(0.88, 0.84, 0.80), 2.6)
+	_add_oriented_box(st_conc, po_xf, Vector3(0.0, 4.16, 0.0), Vector3(10.8, 0.34, 8.2), Color(0.80, 0.78, 0.74), 2.4)
+	_add_oriented_box(st_roof, po_xf, Vector3(0.0, 4.38, 0.0), Vector3(10.4, 0.20, 7.8), Color(0.58, 0.56, 0.54), 2.6)
+	_add_oriented_box(st_conc, po_xf, Vector3(0.0, 0.16, 4.3), Vector3(3.6, 0.32, 1.2), Color(0.76, 0.74, 0.70), 1.8)
+	_add_oriented_box(st_wood, po_xf, Vector3(0.0, 1.22, 3.84), Vector3(1.6, 2.2, 0.12), Color(0.42, 0.38, 0.34), 1.4)
+	for wx in [-3.1, 3.1]:
+		_add_oriented_box(st_glass, po_xf, Vector3(wx, 1.75, 3.84), Vector3(2.0, 1.25, 0.05), Color.WHITE, 1.0)
+	_add_oriented_box(st_paint, po_xf, Vector3(0.0, 3.25, 3.88), Vector3(3.8, 0.62, 0.10), Color(0.22, 0.30, 0.44), 1.2)
+	_add_wall_box_world(layout, po_xf, 0.0, 0.0, 5.3, 4.0)
+	layout.register_building_meta("clinic_post", "Post Office", po_p.x, po_p.z, 10.2, 7.6, "public", false)
+
+	# 4. Abandoned Service Station & Canopy (east highway south shoulder)
+	var gs_p := Vector3(95.0, WorldLayout.sample_height(95.0, 29.8), 29.8)
+	var gs_xf := Transform3D(Basis(Vector3.UP, PI), gs_p) # Faces north toward road
+	# Apron pad extending toward road
+	_add_oriented_box(st_asph, gs_xf, Vector3(0.0, -0.05, 4.2), Vector3(14.5, 0.24, 13.5), Color(0.78, 0.76, 0.72), 3.2)
+	# Station kiosk building
+	_add_oriented_box(st_conc, gs_xf, Vector3(0.0, -0.58, -1.6), Vector3(10.8, 1.56, 6.2), Color(0.80, 0.78, 0.74), 2.4)
+	_add_oriented_box(st_conc, gs_xf, Vector3(0.0, 1.85, -1.6), Vector3(10.2, 3.5, 5.6), Color(0.86, 0.84, 0.80), 2.6)
+	_add_oriented_box(st_paint, gs_xf, Vector3(0.0, 3.45, -1.6), Vector3(10.45, 0.42, 5.85), Color(0.62, 0.24, 0.20), 2.0)
+	_add_oriented_box(st_glass, gs_xf, Vector3(-2.6, 1.65, 1.24), Vector3(3.4, 1.6, 0.05), Color.WHITE, 1.0)
+	_add_oriented_box(st_glass, gs_xf, Vector3( 2.8, 1.65, 1.24), Vector3(2.8, 1.6, 0.05), Color.WHITE, 1.0)
+	_add_wall_box_world(layout, gs_xf, 0.0, -1.6, 5.2, 2.9)
+	# Tall detached fuel canopy + 4 steel columns + 2 pump islands
+	_add_oriented_box(st_roof, gs_xf, Vector3(0.0, 4.55, 5.6), Vector3(12.6, 0.46, 6.4), Color(0.78, 0.76, 0.72), 2.6)
+	_add_oriented_box(st_paint, gs_xf, Vector3(0.0, 4.56, 8.85), Vector3(12.7, 0.44, 0.16), Color(0.64, 0.22, 0.18), 1.6)
+	_add_oriented_box(st_paint, gs_xf, Vector3(0.0, 4.56, 2.35), Vector3(12.7, 0.44, 0.16), Color(0.64, 0.22, 0.18), 1.6)
+	for cx in [-4.8, 4.8]:
+		for cz in [3.4, 7.6]:
+			_add_oriented_box(st_conc, gs_xf, Vector3(cx, 2.25, cz), Vector3(0.38, 4.5, 0.38), Color(0.72, 0.70, 0.68), 1.4)
+			var wcol := gs_xf * Vector3(cx, 0.0, cz)
+			layout.add_prop_collider(wcol.x, wcol.z, 0.28)
+	for px in [-2.0, 2.0]:
+		_add_oriented_box(st_conc, gs_xf, Vector3(px, 0.14, 5.6), Vector3(0.95, 0.26, 2.6), Color(0.76, 0.74, 0.70), 1.2)
+		_add_oriented_box(st_paint, gs_xf, Vector3(px, 0.92, 5.6), Vector3(0.56, 1.38, 0.72), Color(0.66, 0.28, 0.20), 1.2)
+		var wpump := gs_xf * Vector3(px, 0.0, 5.6)
+		layout.add_prop_collider(wpump.x, wpump.z, 0.56)
+	layout.register_building_meta("service_station", "Gas Station", gs_p.x, gs_p.z, 12.6, 11.2, "shop", false)
+
+	# 5. Residential Cottage D (west side opposite Community Hall)
+	var hd_p := Vector3(22.0, WorldLayout.sample_height(22.0, 30.0), 30.0)
+	_build_exterior_house_c(layout, st_side, st_conc, st_wood, st_roof, st_glass, hd_p, PI)
+	layout.register_building_meta("house_d", "House D", hd_p.x, hd_p.z, 8.4, 7.4, "house", false)
+
+	# 6. Residential Cottage E (south of Community Hall)
+	var he_p := Vector3(38.0, WorldLayout.sample_height(38.0, 44.5), 44.5)
+	_build_exterior_house_c(layout, st_side, st_conc, st_wood, st_roof, st_glass, he_p, 0.0)
+	layout.register_building_meta("house_e", "House E", he_p.x, he_p.z, 8.4, 7.4, "house", false)
+
+	# 7. Residential Cottage F (south of House B)
+	var hf_p := Vector3(63.0, WorldLayout.sample_height(63.0, 44.5), 44.5)
+	_build_exterior_house_c(layout, st_side, st_conc, st_wood, st_roof, st_glass, hf_p, 0.0)
+	layout.register_building_meta("house_f", "House F", hf_p.x, hf_p.z, 8.4, 7.4, "house", false)
+
+	# 8. Small Rural Chapel w/ Steeple Spire (south-east corner landmark silhouette)
+	var ch_p := Vector3(80.5, WorldLayout.sample_height(80.5, 44.0), 44.0)
+	var ch_xf := Transform3D(Basis(Vector3.UP, PI), ch_p)
+	_add_oriented_box(st_conc, ch_xf, Vector3(0.0, -0.58, 0.0), Vector3(8.8, 1.56, 12.6), Color(0.78, 0.76, 0.72), 2.4)
+	_add_oriented_box(st_side, ch_xf, Vector3(0.0, 2.15, 0.0), Vector3(8.0, 4.3, 11.6), Color(0.88, 0.86, 0.80), 2.4)
+	_add_gable_roof(st_roof, ch_xf, 8.4, 12.0, 4.3, 2.4, 0.55, Color(0.54, 0.46, 0.42))
+	_add_oriented_box(st_side, ch_xf, Vector3(0.0, 6.2, 4.2), Vector3(2.5, 3.6, 2.5), Color(0.86, 0.84, 0.78), 1.8)
+	_add_oriented_box(st_roof, ch_xf, Vector3(0.0, 9.2, 4.2), Vector3(2.7, 0.4, 2.7), Color(0.46, 0.42, 0.40), 1.6)
+	_add_oriented_box(st_roof, ch_xf, Vector3(0.0, 11.0, 4.2), Vector3(1.5, 3.4, 1.5), Color(0.42, 0.40, 0.38), 1.4)
+	_add_oriented_box(st_roof, ch_xf, Vector3(0.0, 13.7, 4.2), Vector3(0.55, 2.2, 0.55), Color(0.38, 0.36, 0.34), 1.0)
+	_add_oriented_box(st_wood, ch_xf, Vector3(0.0, 1.25, 5.84), Vector3(1.7, 2.4, 0.14), Color(0.46, 0.34, 0.26), 1.4)
+	for wz in [-3.2, 0.0, 3.0]:
+		_add_oriented_box(st_glass, ch_xf, Vector3(-4.04, 2.15, wz), Vector3(0.06, 1.7, 0.9), Color.WHITE, 1.0)
+		_add_oriented_box(st_glass, ch_xf, Vector3( 4.04, 2.15, wz), Vector3(0.06, 1.7, 0.9), Color.WHITE, 1.0)
+	_add_wall_box_world(layout, ch_xf, 0.0, 0.0, 4.2, 6.0)
+	layout.register_building_meta("chapel_small", "Chapel", ch_p.x, ch_p.z, 8.0, 11.6, "public", false)
+
+	# 9. Elevated Steel Town Water Tower (16.5 m skyline landmark visible across whole valley!)
+	var wt_p := Vector3(87.5, WorldLayout.sample_height(87.5, -3.5), -3.5)
+	var leg_c := Color(0.42, 0.45, 0.46)
+	var tank_c := Color(0.56, 0.58, 0.56)
+	for lx in [-2.2, 2.2]:
+		for lz in [-2.2, 2.2]:
+			_add_oriented_box(st_roof, Transform3D.IDENTITY, wt_p + Vector3(lx, 5.2, lz), Vector3(0.34, 11.2, 0.34), leg_c, 2.0)
+			layout.add_prop_collider(wt_p.x + lx, wt_p.z + lz, 0.30)
+	# Cross-bracing tiers
+	for by in [3.2, 6.4, 9.6]:
+		_add_oriented_box(st_roof, Transform3D.IDENTITY, wt_p + Vector3(0.0, by, -2.2), Vector3(4.4, 0.16, 0.16), leg_c, 1.6)
+		_add_oriented_box(st_roof, Transform3D.IDENTITY, wt_p + Vector3(0.0, by,  2.2), Vector3(4.4, 0.16, 0.16), leg_c, 1.6)
+		_add_oriented_box(st_roof, Transform3D.IDENTITY, wt_p + Vector3(-2.2, by, 0.0), Vector3(0.16, 0.16, 4.4), leg_c, 1.6)
+		_add_oriented_box(st_roof, Transform3D.IDENTITY, wt_p + Vector3( 2.2, by, 0.0), Vector3(0.16, 0.16, 4.4), leg_c, 1.6)
+	# Center riser pipe + elevated cylindrical-octagonal water tank + cone cap
+	_add_oriented_box(st_roof, Transform3D.IDENTITY, wt_p + Vector3(0.0, 5.4, 0.0), Vector3(0.75, 11.0, 0.75), Color(0.38, 0.40, 0.40), 2.0)
+	_add_oriented_box(st_conc, Transform3D.IDENTITY, wt_p + Vector3(0.0, 10.6, 0.0), Vector3(5.6, 0.35, 5.6), Color(0.50, 0.50, 0.48), 2.0)
+	_add_oriented_box(st_roof, Transform3D.IDENTITY, wt_p + Vector3(0.0, 12.9, 0.0), Vector3(5.0, 4.2, 5.0), tank_c, 2.2)
+	_add_oriented_box(st_paint, Transform3D.IDENTITY, wt_p + Vector3(0.0, 13.0, 0.0), Vector3(5.08, 0.55, 5.08), Color(0.58, 0.36, 0.24), 1.8)
+	_add_oriented_box(st_roof, Transform3D.IDENTITY, wt_p + Vector3(0.0, 15.6, 0.0), Vector3(3.8, 1.2, 3.8), tank_c.darkened(0.14), 2.0)
+	_add_oriented_box(st_roof, Transform3D.IDENTITY, wt_p + Vector3(0.0, 16.5, 0.0), Vector3(1.6, 0.9, 1.6), tank_c.darkened(0.22), 1.4)
+
+	# 10. Roadside Timber Bus Stop Shelter (south sidewalk near town entry)
+	var bs_p := Vector3(26.5, WorldLayout.sample_height(26.5, 22.8), 22.8)
+	var bs_xf := Transform3D(Basis(Vector3.UP, PI), bs_p)
+	_add_oriented_box(st_conc, bs_xf, Vector3(0.0, 0.04, 0.0), Vector3(3.8, 0.16, 2.0), Color(0.76, 0.74, 0.70), 1.8)
+	_add_oriented_box(st_wood, bs_xf, Vector3(0.0, 1.25, -0.85), Vector3(3.6, 2.2, 0.12), Color(0.56, 0.48, 0.38), 1.6)
+	_add_oriented_box(st_wood, bs_xf, Vector3(-1.72, 1.25, 0.0), Vector3(0.14, 2.2, 1.8), Color(0.56, 0.48, 0.38), 1.4)
+	_add_oriented_box(st_wood, bs_xf, Vector3( 1.72, 1.25, 0.0), Vector3(0.14, 2.2, 1.8), Color(0.56, 0.48, 0.38), 1.4)
+	_add_oriented_box(st_roof, bs_xf, Vector3(0.0, 2.40, 0.05), Vector3(4.1, 0.14, 2.3), Color(0.46, 0.42, 0.38), 1.8)
+	_add_oriented_box(st_wood, bs_xf, Vector3(0.0, 0.50, -0.52), Vector3(2.8, 0.12, 0.46), Color(0.64, 0.54, 0.42), 1.4)
+	_add_wall_box_world(layout, bs_xf, 0.0, -0.82, 1.8, 0.16)
+
+	# 11. Storytelling Street & Yard Props (dumpsters, park benches, crates, mailboxes, concrete planters)
+	var dumpsters := [
+		Vector3(55.2, WorldLayout.sample_height(55.2, 1.8), 1.8),
+		Vector3(83.2, WorldLayout.sample_height(83.2, 1.8), 1.8),
+		Vector3(41.2, WorldLayout.sample_height(41.2, -13.0), -13.0)
+	]
+	for dp in dumpsters:
+		_add_oriented_box(st_paint, Transform3D.IDENTITY, dp + Vector3(0.0, 0.72, 0.0), Vector3(1.9, 1.4, 1.25), Color(0.20, 0.34, 0.28), 1.6)
+		_add_oriented_box(st_roof, Transform3D.IDENTITY, dp + Vector3(0.0, 1.45, 0.0), Vector3(1.96, 0.10, 1.32), Color(0.18, 0.18, 0.19), 1.4)
+		layout.add_prop_collider(dp.x, dp.z, 1.0)
+
+	# Benches & picnic tables in Community Hall plaza
+	for bx in [31.5, 40.5]:
+		var bp := Vector3(bx, WorldLayout.sample_height(bx, 23.6), 23.6)
+		_add_oriented_box(st_wood, Transform3D.IDENTITY, bp + Vector3(0.0, 0.46, 0.0), Vector3(1.9, 0.10, 0.50), Color(0.58, 0.48, 0.36), 1.2)
+		_add_oriented_box(st_wood, Transform3D.IDENTITY, bp + Vector3(0.0, 0.78, 0.20), Vector3(1.9, 0.40, 0.08), Color(0.54, 0.44, 0.34), 1.2)
+		_add_oriented_box(st_roof, Transform3D.IDENTITY, bp + Vector3(-0.78, 0.24, 0.0), Vector3(0.10, 0.46, 0.46), Color(0.24, 0.24, 0.24), 1.0)
+		_add_oriented_box(st_roof, Transform3D.IDENTITY, bp + Vector3( 0.78, 0.24, 0.0), Vector3(0.10, 0.46, 0.46), Color(0.24, 0.24, 0.24), 1.0)
+
+	# Crates stacked along Grocery & Garage side walls
+	var crates := [
+		Vector3(69.8, 0.36, 4.2), Vector3(69.8, 0.36, 5.4), Vector3(69.8, 1.04, 4.8),
+		Vector3(72.0, 0.38, 6.2), Vector3(83.2, 0.38, 6.8), Vector3(56.5, 0.38, 6.8)
+	]
+	for cp in crates:
+		var gy: float = WorldLayout.sample_height(cp.x, cp.z)
+		_add_oriented_box(st_wood, Transform3D(Basis(Vector3.UP, cp.x * 0.3), Vector3(cp.x, gy + cp.y, cp.z)), Vector3.ZERO, Vector3(0.82, 0.72, 0.82), Color(0.68, 0.56, 0.40), 1.2)
+
+	# Mailboxes fronting residential houses
+	for mb in [Vector2(34.6, 8.9), Vector2(60.2, 24.4), Vector2(74.8, 24.4), Vector2(22.0, 24.4), Vector2(36.0, 40.2)]:
+		var gy: float = WorldLayout.sample_height(mb.x, mb.y)
+		_add_oriented_box(st_wood, Transform3D.IDENTITY, Vector3(mb.x, gy + 0.55, mb.y), Vector3(0.10, 1.12, 0.10), Color(0.52, 0.44, 0.36), 1.0)
+		_add_oriented_box(st_paint, Transform3D.IDENTITY, Vector3(mb.x, gy + 1.16, mb.y), Vector3(0.24, 0.24, 0.46), Color(0.22, 0.30, 0.44), 1.0)
+
+	# Low decorative shrub/hedge planters reclaiming abandoned town lots
+	var hedge_pts := [
+		Vector2(31.8, 7.6), Vector2(44.2, 7.6), Vector2(56.5, 25.0), Vector2(69.5, 25.0),
+		Vector2(83.0, 24.8), Vector2(88.0, 9.6), Vector2(27.0, 32.5), Vector2(43.5, 32.5),
+		Vector2(57.5, -6.5), Vector2(74.5, -6.5), Vector2(31.5, -6.5), Vector2(76.0, 38.0)
+	]
+	for hp in hedge_pts:
+		var gy: float = WorldLayout.sample_height(hp.x, hp.y)
+		var gcol := Color(0.24, 0.32, 0.18).lerp(Color(0.32, 0.36, 0.20), fposmod(hp.x * 0.17, 1.0))
+		_add_oriented_box(st_paint, Transform3D(Basis(Vector3.UP, hp.x * 0.4), Vector3(hp.x, gy + 0.38, hp.y)), Vector3.ZERO, Vector3(1.8, 0.78, 1.15), gcol, 1.4)
+

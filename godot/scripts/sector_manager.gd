@@ -82,7 +82,8 @@ func setup(
 	_far_tree_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
 
 	_ruin_mat = StandardMaterial3D.new()
-	_ruin_mat.albedo_color = Color(0.42, 0.40, 0.36)
+	_ruin_mat.albedo_color = Color(0.94, 0.92, 0.88)
+	_ruin_mat.vertex_color_use_as_albedo = true
 	_ruin_mat.roughness = 0.94
 	_ruin_mat.metallic = 0.04
 
@@ -346,18 +347,18 @@ func _stage_generate_metadata(job: Dictionary) -> void:
 	var half: float = WorldLayout.SECTOR_HALF
 	var rng := SeededRng.new(SeededRng.hash_sector_seed(WorldLayout.WORLD_SEED, c.x, c.y))
 
-	var tree_target: int = 62
-	var rock_target: int = 12
+	var tree_target: int = 86
+	var rock_target: int = 16
 	if biome == "dense_forest":
-		tree_target = 104; rock_target = 14
+		tree_target = 128; rock_target = 20
 	elif biome == "countryside":
-		tree_target = 36; rock_target = 9
+		tree_target = 54; rock_target = 12
 	elif biome == "highway_corridor":
-		tree_target = 44; rock_target = 10
+		tree_target = 64; rock_target = 14
 	elif biome == "river_valley":
-		tree_target = 56; rock_target = 16
+		tree_target = 78; rock_target = 22
 	elif biome == "highland_scrub":
-		tree_target = 30; rock_target = 22
+		tree_target = 44; rock_target = 28
 
 	var trees: Array = []
 	var rocks: Array = []
@@ -377,7 +378,7 @@ func _stage_generate_metadata(job: Dictionary) -> void:
 			if c.x == 0 and WorldLayout.is_in_river(tx, tz, 2.5):
 				continue
 			var d_prob: float = WorldLayout.woodland_density(tx, tz)
-			if rng.next_float() <= clampf(d_prob + 0.25, 0.2, 1.0):
+			if rng.next_float() <= clampf(d_prob + 0.30, 0.25, 1.0):
 				placed = true
 				break
 		if not placed:
@@ -412,17 +413,38 @@ func _stage_generate_metadata(job: Dictionary) -> void:
 		})
 		colliders.append({"x": rx, "z": rz, "r": 0.88 * rs})
 
-	# Occasional weathered roadside concrete ruin/foundation landmark along the continuing E-W road
+	# Rich multi-part outer landmarks (batched into 1 mesh per sector — zero draw call sprawl!)
+	var hseed: int = SeededRng.hash_sector_seed(WorldLayout.WORLD_SEED + 7, c.x, c.y)
 	if biome == "highway_corridor" and abs(c.x) >= 1:
-		var side: float = -1.0 if (SeededRng.hash_sector_seed(WorldLayout.WORLD_SEED + 7, c.x, c.y) % 2 == 0) else 1.0
-		var ux: float = ctr.x + rng.range_float(-60.0, 60.0)
-		var uz: float = WorldLayout.road_center_z(ux) + side * rng.range_float(14.0, 26.0)
-		var uy: float = WorldLayout.sample_height(ux, uz)
-		var uw: float = rng.range_float(6.0, 10.5)
-		var ud: float = rng.range_float(4.5, 7.5)
-		var uh: float = rng.range_float(2.2, 3.8)
-		ruins.append({"x": ux, "y": uy, "z": uz, "w": uw, "d": ud, "h": uh, "rot_y": rng.range_float(-0.22, 0.22)})
-		colliders.append({"x": ux, "z": uz, "r": maxf(uw, ud) * 0.45})
+		# Roadside utility poles running across the entire 2 km highway corridor
+		for pi in range(5):
+			var px: float = ctr.x - half + 26.0 + float(pi) * 51.0
+			var pz: float = WorldLayout.road_center_z(px) - 7.8
+			var py: float = WorldLayout.sample_height(px, pz)
+			ruins.append({"kind": "pole", "x": px, "y": py, "z": pz, "w": 0.28, "d": 0.28, "h": 7.6, "rot_y": 0.0})
+			colliders.append({"x": px, "z": pz, "r": 0.25})
+		# 2 roadside weathered landmarks per highway sector (barn/silo, gas canopy, or concrete ruin)
+		for li in range(2):
+			var side: float = -1.0 if ((hseed + li) % 2 == 0) else 1.0
+			var ux: float = ctr.x + (-58.0 if li == 0 else 58.0) + rng.range_float(-22.0, 22.0)
+			var uz: float = WorldLayout.road_center_z(ux) + side * rng.range_float(17.0, 32.0)
+			var uy: float = WorldLayout.sample_height(ux, uz)
+			var kind_idx: int = abs(hseed + li * 3) % 3
+			var kind_str: String = "gas_canopy" if kind_idx == 0 else ("barn" if kind_idx == 1 else "house")
+			var uw: float = rng.range_float(8.0, 12.0)
+			var ud: float = rng.range_float(6.0, 8.8)
+			var uh: float = rng.range_float(3.4, 5.2)
+			ruins.append({"kind": kind_str, "x": ux, "y": uy, "z": uz, "w": uw, "d": ud, "h": uh, "rot_y": rng.range_float(-0.18, 0.18)})
+			colliders.append({"x": ux, "z": uz, "r": maxf(uw, ud) * 0.45})
+	elif (biome == "countryside" or biome == "river_valley") and (abs(hseed) % 2 == 0):
+		# Scattered rural homesteads, barns & silos across open countryside sectors
+		var hx: float = ctr.x + rng.range_float(-72.0, 72.0)
+		var hz: float = ctr.y + rng.range_float(-72.0, 72.0)
+		if WorldLayout.road_factor(hx, hz) <= 0.05 and not (c.x == 0 and WorldLayout.is_in_river(hx, hz, 8.0)):
+			var hy: float = WorldLayout.sample_height(hx, hz)
+			var kind_c: String = "barn" if (abs(hseed) % 4 == 0) else "house"
+			ruins.append({"kind": kind_c, "x": hx, "y": hy, "z": hz, "w": 9.5, "d": 7.5, "h": 4.2, "rot_y": rng.range_float(0.0, TAU)})
+			colliders.append({"x": hx, "z": hz, "r": 5.2})
 
 	job["trees"] = trees
 	job["rocks"] = rocks
@@ -634,20 +656,44 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 		rn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(rn)
 
-	# Roadside weathered concrete ruins (simple 2-box shell for landmark continuity along E-W highway)
+	# Batched multi-part sector landmarks (1 draw call for all barns, houses, canopies & utility poles in sector!)
 	var ruins: Array = data["ruins"]
 	if lod >= SectorLod.MIDDLE and not ruins.is_empty():
-		for ri in range(ruins.size()):
-			var ru: Dictionary = ruins[ri]
-			var mi := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(float(ru["w"]), float(ru["h"]), float(ru["d"]))
-			mi.mesh = bm
-			mi.position = Vector3(float(ru["x"]) - ctr.x, float(ru["y"]) + float(ru["h"]) * 0.48, float(ru["z"]) - ctr.y)
-			mi.rotation.y = float(ru["rot_y"])
-			mi.material_override = _ruin_mat
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			root.add_child(mi)
+		var rst := SurfaceTool.new()
+		rst.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for ru in ruins:
+			var kind: String = str(ru.get("kind", "house"))
+			var lpos := Vector3(float(ru["x"]) - ctr.x, float(ru["y"]), float(ru["z"]) - ctr.y)
+			var rw: float = float(ru["w"])
+			var rd: float = float(ru["d"])
+			var rh: float = float(ru["h"])
+			var rxf := Transform3D(Basis(Vector3.UP, float(ru["rot_y"])), lpos)
+			if kind == "pole":
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, rh * 0.48, 0.0), Vector3(0.24, rh, 0.24), Color(0.46, 0.38, 0.30), 1.6)
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, rh - 0.55, 0.0), Vector3(0.14, 0.14, 1.9), Color(0.44, 0.36, 0.28), 1.2)
+			elif kind == "gas_canopy":
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, 4.3, 2.2), Vector3(rw, 0.45, 5.4), Color(0.76, 0.74, 0.70), 2.4)
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(-rw * 0.38, 2.15, 2.2), Vector3(0.36, 4.3, 0.36), Color(0.56, 0.56, 0.54), 1.4)
+				TownBuilder._add_oriented_box(rst, rxf, Vector3( rw * 0.38, 2.15, 2.2), Vector3(0.36, 4.3, 0.36), Color(0.56, 0.56, 0.54), 1.4)
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, 1.55, -2.4), Vector3(rw * 0.72, 3.3, rd * 0.65), Color(0.80, 0.78, 0.74), 2.2)
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, 3.35, -2.4), Vector3(rw * 0.76, 0.35, rd * 0.70), Color(0.60, 0.28, 0.22), 1.8)
+			elif kind == "barn":
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, rh * 0.48 - 0.25, 0.0), Vector3(rw, rh + 0.5, rd), Color(0.54, 0.26, 0.22), 2.6)
+				TownBuilder._add_gable_roof(rst, rxf, rw + 0.4, rd + 0.4, rh, 2.2, 0.45, Color(0.46, 0.40, 0.36))
+				# Companion weathered grain silo
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(rw * 0.5 + 2.6, 4.2, -rd * 0.15), Vector3(3.6, 8.8, 3.6), Color(0.62, 0.62, 0.58), 2.2)
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(rw * 0.5 + 2.6, 9.0, -rd * 0.15), Vector3(2.4, 1.1, 2.4), Color(0.48, 0.44, 0.40), 1.6)
+			else:
+				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, rh * 0.48 - 0.25, 0.0), Vector3(rw, rh + 0.5, rd), Color(0.76, 0.74, 0.68), 2.4)
+				TownBuilder._add_gable_roof(rst, rxf, rw + 0.4, rd + 0.4, rh, 1.8, 0.45, Color(0.48, 0.42, 0.38))
+		var r_mesh: ArrayMesh = rst.commit()
+		if r_mesh != null and r_mesh.get_surface_count() > 0:
+			var rmi := MeshInstance3D.new()
+			rmi.name = "SectorLandmarks"
+			rmi.mesh = r_mesh
+			rmi.material_override = _ruin_mat
+			rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(rmi)
 
 	return root
 

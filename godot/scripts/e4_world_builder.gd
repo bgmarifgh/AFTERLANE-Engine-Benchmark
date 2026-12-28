@@ -550,7 +550,56 @@ static func _build_industrial_zone(
 		_add_box(st_metal, Transform3D.IDENTITY, lp + Vector3(0.9, 8.3, 0.0), Vector3(1.8, 0.16, 0.34), Color(0.56, 0.56, 0.54), 1.0)
 		layout.add_prop_collider(lp.x, lp.z, 0.22)
 
-	return 3
+	# --- H. E4+ OVERHAUL EXPANSION: Loading Canopy, Gantry Crane, Tank Cluster, Annex Shed & Extra Containers ---
+	# Loading dock raised canopy on south face of north warehouse
+	_add_box(st_metal, Transform3D.IDENTITY, Vector3(-56.0, y + 4.3, -21.8), Vector3(13.6, 0.18, 3.2), Color(0.46, 0.38, 0.32), 2.4)
+	for lx in [-61.8, -50.2]:
+		_add_box(st_metal, Transform3D.IDENTITY, Vector3(lx, y + 2.15, -20.4), Vector3(0.22, 4.3, 0.22), Color(0.38, 0.40, 0.40), 1.4)
+		layout.add_prop_collider(lx, -20.4, 0.22)
+
+	# Overhead Steel Yard Gantry Crane spanning container yard (-53.5, -13.0)
+	var gc_col := Color(0.68, 0.46, 0.16)
+	for gx in [-59.0, -48.0]:
+		for gz in [-16.2, -9.8]:
+			_add_box(st_metal, Transform3D.IDENTITY, Vector3(gx, y + 4.4, gz), Vector3(0.48, 8.8, 0.48), gc_col, 2.0)
+			layout.add_prop_collider(gx, gz, 0.36)
+	_add_box(st_metal, Transform3D.IDENTITY, Vector3(-53.5, y + 8.6, -16.2), Vector3(11.6, 0.72, 0.60), gc_col, 2.4)
+	_add_box(st_metal, Transform3D.IDENTITY, Vector3(-53.5, y + 8.6, -9.8), Vector3(11.6, 0.72, 0.60), gc_col, 2.4)
+	_add_box(st_metal, Transform3D.IDENTITY, Vector3(-52.2, y + 9.2, -13.0), Vector3(1.6, 0.55, 7.2), Color(0.34, 0.36, 0.38), 2.0)
+
+	# Maintenance Annex Shed (-69.5, -36.0)
+	var axf := Transform3D(Basis.IDENTITY, Vector3(-69.5, y, -36.0))
+	_add_box(st_conc, axf, Vector3(0.0, -0.05, 0.0), Vector3(9.8, 0.36, 6.2), Color(0.70, 0.68, 0.64), 2.2)
+	_add_box(st_metal, axf, Vector3(0.0, 1.95, 0.0), Vector3(9.4, 3.8, 5.8), Color(0.48, 0.50, 0.48), 2.6)
+	_add_box(st_metal, axf, Vector3(0.0, 3.98, 0.0), Vector3(9.9, 0.24, 6.3), Color(0.42, 0.34, 0.28), 2.4)
+	_add_box(st_metal, axf, Vector3(0.0, 1.35, 2.94), Vector3(2.8, 2.5, 0.12), Color(0.36, 0.32, 0.30), 1.6)
+	_add_wall_box(layout, axf, 0.0, 0.0, 4.8, 3.0)
+	layout.register_building_meta("ind_annex", "Annex", -69.5, -36.0, 9.4, 5.8, "industrial", false)
+
+	# Northern Tank Farm Cluster (4 vertical tanks + connecting rack)
+	for ti in range(4):
+		var tx: float = -96.5 + float(ti) * 4.4
+		_add_cyl(st_metal, Vector3(tx, y, -35.8), 1.6, 1.6, 5.6 + float(ti % 2) * 1.4, 10, Color(0.60, 0.60, 0.58) if ti % 2 == 0 else Color(0.50, 0.44, 0.36))
+		_add_cone_roof(st_metal, Vector3(tx, y + 5.6 + float(ti % 2) * 1.4, -35.8), 1.72, 0.9, 10, Color(0.42, 0.38, 0.36))
+		layout.add_prop_collider(tx, -35.8, 1.8)
+	_add_box(st_metal, Transform3D.IDENTITY, Vector3(-89.9, y + 4.2, -35.8), Vector3(13.8, 0.38, 0.42), Color(0.44, 0.46, 0.46), 2.0)
+
+	# Extra shipping containers & Jersey barriers framing loading yard
+	var extra_c := [
+		[Vector3(-96.0, y, -3.5), 0.0, Color(0.38, 0.28, 0.22), true],
+		[Vector3(-89.5, y + 2.55, -5.5), -0.06, Color(0.24, 0.38, 0.34), false],
+		[Vector3(-48.5, y, -1.5), 0.08, Color(0.52, 0.42, 0.22), true]
+	]
+	for ect in extra_c:
+		var ecxf := Transform3D(Basis(Vector3.UP, float(ect[1])), ect[0])
+		_add_box(st_paint, ecxf, Vector3(0.0, 1.28, 0.0), Vector3(2.45, 2.55, 6.0), ect[2], 2.0)
+		if bool(ect[3]):
+			_add_wall_box(layout, ecxf, 0.0, 0.0, 1.25, 3.0)
+	for jx in [-76.0, -73.6, -61.8, -59.4]:
+		_add_box(st_conc, Transform3D.IDENTITY, Vector3(jx, y + 0.46, 7.6), Vector3(2.1, 0.92, 0.56), Color(0.72, 0.70, 0.66), 1.4)
+		layout.add_wall_box(jx, 7.6, 1.05, 0.30)
+
+	return 4
 
 static func _add_freight_truck(layout: WorldLayout, st_paint: SurfaceTool, st_glass: SurfaceTool, pos: Vector3, rot_y: float, trailer_col: Color, cab_col: Color) -> void:
 	var xf := Transform3D(Basis(Vector3.UP, rot_y), pos)
@@ -599,7 +648,7 @@ static func _build_farmland(
 	# Field D (-61..-44, 62..84): Harvested hay stubble + 8 weathered hay bales
 	var bale_pts := [
 		Vector2(-56.0, 64.5), Vector2(-49.0, 66.0), Vector2(-58.5, 72.0), Vector2(-51.5, 74.0),
-		Vector2(-46.5, 76.5), Vector2(-56.0, 80.0), Vector2(-48.0, 81.5), Vector2(-59.5, 82.0)
+		Vector2(-46.5, 75.5), Vector2(-57.0, 76.2), Vector2(-48.5, 70.5), Vector2(-59.5, 79.5)
 	]
 	for bp in bale_pts:
 		var by: float = WorldLayout.sample_height(bp.x, bp.y)
@@ -692,7 +741,55 @@ static func _build_farmland(
 		else:
 			layout.add_wall_box(mid.x, mid.z, 0.16, half_len)
 
-	return 3
+	# --- G. E4+ OVERHAUL EXPANSION: Second Silo, Windmill, Open Hay Barn, Coop & Abandoned Farm Truck ---
+	# Second grain silo + connecting chute beside main barn silo
+	_add_cyl(st_metal, Vector3(-91.5, y, 42.2), 2.2, 2.2, 8.2, 12, Color(0.60, 0.58, 0.54))
+	_add_cone_roof(st_metal, Vector3(-91.5, y + 8.2, 42.2), 2.38, 1.6, 12, Color(0.46, 0.42, 0.38))
+	_add_box(st_metal, Transform3D.IDENTITY, Vector3(-91.5, y + 7.2, 45.1), Vector3(0.45, 0.45, 3.8), Color(0.42, 0.42, 0.40), 1.4)
+	layout.add_prop_collider(-91.5, 42.2, 2.35)
+
+	# Tall lattice steel farm windmill (13.5 m landmark visible across fields & bridge!)
+	var wm_p := Vector3(-93.2, WorldLayout.sample_height(-93.2, 53.5), 53.5)
+	var wm_c := Color(0.46, 0.48, 0.48)
+	for lx in [-1.05, 1.05]:
+		for lz in [-1.05, 1.05]:
+			_add_box(st_metal, Transform3D.IDENTITY, wm_p + Vector3(lx * 0.65, 6.2, lz * 0.65), Vector3(0.16, 12.6, 0.16), wm_c, 1.6)
+	for by in [3.2, 6.4, 9.6, 12.0]:
+		_add_box(st_metal, Transform3D.IDENTITY, wm_p + Vector3(0.0, by, 0.0), Vector3(1.5, 0.12, 1.5), wm_c, 1.4)
+	# Turbine wheel (octagonal multi-blade cross-plate) + tail vane
+	_add_box(st_metal, Transform3D.IDENTITY, wm_p + Vector3(0.0, 12.9, 0.55), Vector3(0.32, 3.4, 0.08), Color(0.66, 0.66, 0.64), 1.0)
+	_add_box(st_metal, Transform3D.IDENTITY, wm_p + Vector3(0.0, 12.9, 0.55), Vector3(3.4, 0.32, 0.08), Color(0.66, 0.66, 0.64), 1.0)
+	_add_box(st_metal, Transform3D(Basis(Vector3.BACK, 0.785), wm_p + Vector3(0.0, 12.9, 0.55)), Vector3.ZERO, Vector3(3.2, 0.28, 0.08), Color(0.62, 0.62, 0.60), 1.0)
+	_add_box(st_metal, Transform3D(Basis(Vector3.BACK, -0.785), wm_p + Vector3(0.0, 12.9, 0.55)), Vector3.ZERO, Vector3(3.2, 0.28, 0.08), Color(0.62, 0.62, 0.60), 1.0)
+	_add_box(st_metal, Transform3D.IDENTITY, wm_p + Vector3(0.0, 12.9, -1.6), Vector3(0.08, 0.85, 2.2), Color(0.56, 0.34, 0.24), 1.0)
+	layout.add_prop_collider(wm_p.x, wm_p.z, 1.25)
+
+	# Open-sided Timber Hay Barn (-52.5, 81.5) sheltering golden stacked bales
+	var hb_p := Vector3(-52.5, WorldLayout.sample_height(-52.5, 81.5), 81.5)
+	var hb_xf := Transform3D(Basis.IDENTITY, hb_p)
+	_add_box(st_conc, hb_xf, Vector3(0.0, -0.06, 0.0), Vector3(10.6, 0.28, 6.8), Color(0.68, 0.66, 0.62), 2.2)
+	for hx in [-4.8, 0.0, 4.8]:
+		for hz in [-2.9, 2.9]:
+			_add_box(st_wood, hb_xf, Vector3(hx, 2.1, hz), Vector3(0.24, 4.2, 0.24), Color(0.52, 0.42, 0.32), 1.4)
+			var wph := hb_xf * Vector3(hx, 0.0, hz)
+			layout.add_prop_collider(wph.x, wph.z, 0.24)
+	TownBuilder._add_gable_roof(st_metal, hb_xf, 10.8, 7.2, 4.1, 1.5, 0.45, Color(0.48, 0.40, 0.34))
+	_add_box(st_paint, hb_xf, Vector3(-2.4, 0.9, 0.0), Vector3(3.8, 1.75, 4.2), Color(0.66, 0.56, 0.30), 1.8)
+	_add_box(st_paint, hb_xf, Vector3( 2.2, 0.65, -0.4), Vector3(3.2, 1.25, 3.6), Color(0.62, 0.52, 0.28), 1.8)
+	layout.register_building_meta("hay_barn", "Hay Barn", hb_p.x, hb_p.z, 10.4, 6.8, "farm", false)
+
+	# Small Chicken Coop / Tool Shed (-48.5, 34.0) beside farmhouse
+	var cp_p := Vector3(-48.5, WorldLayout.sample_height(-48.5, 34.0), 34.0)
+	var cp_xf := Transform3D(Basis.IDENTITY, cp_p)
+	_add_box(st_wood, cp_xf, Vector3(0.0, 1.05, 0.0), Vector3(4.6, 2.1, 3.0), Color(0.68, 0.58, 0.46), 1.8)
+	TownBuilder._add_gable_roof(st_metal, cp_xf, 4.9, 3.3, 2.1, 0.72, 0.35, Color(0.50, 0.38, 0.32))
+	_add_wall_box(layout, cp_xf, 0.0, 0.0, 2.4, 1.6)
+	layout.register_building_meta("farm_coop", "Coop", cp_p.x, cp_p.z, 4.6, 3.0, "farm", false)
+
+	# Abandoned flatbed pickup truck parked beside Field C (-74.8, 63.0)
+	_add_roadside_wreck(layout, st_paint, st_glass, Vector3(-74.8, WorldLayout.sample_height(-74.8, 63.0), 63.0), 0.14, Color(0.32, 0.40, 0.36), true)
+
+	return 5
 
 static func _build_e4_roadside_details(
 	layout: WorldLayout,
@@ -779,6 +876,47 @@ static func _build_e4_roadside_details(
 		layout.add_prop_collider(drum_pt.x, drum_pt.y, 0.34)
 	for pal_pt in [Vector3(-60.0, iy + 0.08, -15.2), Vector3(-73.5, iy + 0.08, -22.2), Vector3(-73.5, iy + 0.24, -22.2)]:
 		_add_box(st_wood, Transform3D(Basis(Vector3.UP, 0.22), pal_pt), Vector3.ZERO, Vector3(1.25, 0.15, 1.05), Color(0.62, 0.52, 0.38), 1.2)
+
+	# 6. Highway Guardrails & Roadside Utility Poles bridging spawn -> Millbrook -> Westgate Depot
+	# East & west approach guardrails flanking the Main Bridge (x=-44..-36.5 and x=-12..-4.5)
+	for gr_seg in [[-44.0, -36.5, -1.0], [-44.0, -36.5, 1.0], [-12.0, -4.5, -1.0], [-12.0, -4.5, 1.0]]:
+		var x0: float = float(gr_seg[0]); var x1: float = float(gr_seg[1]); var s_side: float = float(gr_seg[2])
+		var xm: float = (x0 + x1) * 0.5
+		var zm: float = WorldLayout.road_center_z(xm) + s_side * (WorldLayout.ROAD_HALF_WIDTH + 1.15)
+		var ym: float = WorldLayout.sample_height(xm, zm)
+		_add_box(st_metal, Transform3D.IDENTITY, Vector3(xm, ym + 0.62, zm), Vector3(absf(x1 - x0), 0.24, 0.12), Color(0.68, 0.70, 0.70), 2.0)
+		for px in [x0, xm, x1]:
+			var pz: float = WorldLayout.road_center_z(px) + s_side * (WorldLayout.ROAD_HALF_WIDTH + 1.15)
+			var py: float = WorldLayout.sample_height(px, pz)
+			_add_box(st_wood, Transform3D.IDENTITY, Vector3(px, py + 0.42, pz), Vector3(0.14, 0.90, 0.14), Color(0.46, 0.38, 0.30), 1.2)
+
+	# Roadside mileposts & south-shoulder utility poles connecting spawn to town entrance
+	var hwy_poles := [-9.0, 2.0, 12.5]
+	var prev_top := Vector3.ZERO
+	for hi in range(hwy_poles.size()):
+		var hx: float = hwy_poles[hi]
+		var hz: float = WorldLayout.road_center_z(hx) + 5.8
+		var hy: float = WorldLayout.sample_height(hx, hz)
+		_add_box(st_wood, Transform3D.IDENTITY, Vector3(hx, hy + 3.55, hz), Vector3(0.22, 7.4, 0.22), Color(0.48, 0.40, 0.32), 2.0)
+		_add_box(st_wood, Transform3D.IDENTITY, Vector3(hx, hy + 6.75, hz), Vector3(0.14, 0.14, 1.8), Color(0.46, 0.38, 0.30), 1.4)
+		layout.add_prop_collider(hx, hz, 0.22)
+		var cur_top := Vector3(hx, hy + 6.80, hz)
+		if hi > 0:
+			for s in range(3):
+				var t0: float = float(s) / 3.0; var t1: float = float(s + 1) / 3.0
+				var q0: Vector3 = prev_top.lerp(cur_top, t0) - Vector3(0.0, sin(t0 * PI) * 0.48, 0.0)
+				var q1: Vector3 = prev_top.lerp(cur_top, t1) - Vector3(0.0, sin(t1 * PI) * 0.48, 0.0)
+				var ab: Vector3 = q1 - q0
+				var cxf := Transform3D(Basis(Vector3.UP, atan2(ab.x, ab.z)), (q0 + q1) * 0.5)
+				_add_box(st_cable, cxf, Vector3.ZERO, Vector3(0.045, 0.045, ab.length() + 0.04), Color.BLACK, 1.0)
+		prev_top = cur_top
+
+	# White highway delineator / mile marker posts west & east of town
+	for mx in [-58.0, -48.0, 20.0, 90.0, 106.0, 118.0]:
+		var mz: float = WorldLayout.road_center_z(mx) - 4.4
+		var my: float = WorldLayout.sample_height(mx, mz)
+		_add_box(st_conc, Transform3D.IDENTITY, Vector3(mx, my + 0.50, mz), Vector3(0.12, 1.02, 0.12), Color(0.86, 0.84, 0.80), 1.0)
+		_add_box(st_paint, Transform3D.IDENTITY, Vector3(mx, my + 0.86, mz), Vector3(0.14, 0.14, 0.14), Color(0.82, 0.46, 0.14), 1.0)
 
 static func _add_roadside_wreck(layout: WorldLayout, st_paint: SurfaceTool, st_glass: SurfaceTool, pos: Vector3, rot_y: float, body_col: Color, is_pickup: bool) -> void:
 	var xf := Transform3D(Basis(Vector3.UP, rot_y), pos)

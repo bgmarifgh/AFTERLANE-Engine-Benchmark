@@ -175,3 +175,14 @@ No engine has been selected as the winner for AFTERLANE. This log exists strictl
   - Preserved all existing E1–E6 systems (`survivor.glb`, 21-state idle, districts, weather, day/night, world streaming, persistence, JSON export).
   - Fixed stuck button modulate tint on walking/driving mode switches and separated `_settings_panel` from the minimap/location pill.
   - Status: Static Python & layout overlap verification passed; GitHub Actions APK build and physical Redmi Note 7 Pro validation pending.
+
+## Entry 014 — Major Visual & Gameplay-Quality Overhaul (`v0.12.0-overhaul`, `versionCode 14`)
+- **Date:** 2026-12-28
+- **Decision:** Replace the low-poly box car with a sculpted classic American fastback muscle car, fix the driver roof-clipping pose with FK-verified seating, redesign both driving and walking HUDs with custom vector controls, remove all pitch-black minimap regions outside origin `(0, 0)`, and substantially enrich Millbrook, Oakridge Farms, Westgate Depot, and outer streamed sectors.
+- **Root Causes & Fixes:**
+  - **Muscle Car (`muscle_car_mesh.gd`, `drivable_car.gd`):** Replaced primitive box chassis with procedural `SurfaceTool` lofted fastback shell, coke-bottle flanks, power-dome hood, twin silver racing stripes, chrome bumpers, quad headlamps, triple-bar taillights, staggered deep-dish 5-spoke wheels, detailed cabin/gauges, live rear axle, and handbrake drift response.
+  - **Roof Clipping (`player_character.gd`, `drivable_car.gd`, `main.gd`):** Lowered `DRIVER_SEAT_LOCAL.y` from `0.46 m` to `0.04 m`, dropped `Hips` `-55 cm` (instead of `-36 cm`), called `reset_bone_poses()` before applying seated FK pose, and cleared `HeadGazeModifier` while driving (`~9.6 cm` headroom beneath `1.375 m` inner headliner).
+  - **HUD Redesign (`hud_widgets.gd`, `survival_hud.gd`):** Custom `_draw()` analog steering wheel (with sensitivity cycle in `⚙`), 360° walking joystick, crisp vector glyphs, bottom-center curved RPM speedometer, `REV`/`HB`/`BRK`/`GAS` pedals, and strict mode isolation (no fake fuel/damage/crouch controls).
+  - **Minimap Voids (`minimap.gd`, `main.gd`):** Pre-baked the full `2048×2048 m` terrain/road/river atlas with muted undiscovered contrast (zero pitch-black regions) and revealed sectors on load at every LOD.
+  - **Empty World (`town_builder.gd`, `e4_world_builder.gd`, `sector_manager.gd`):** Added 8 Millbrook landmark buildings + water tower + bus stop + wrecks/props, expanded Westgate Depot (gantry crane, annex shed, tank farm, canopy, extra containers) and Oakridge Farms (second silo, windmill, hay barn, coop, truck), added highway guardrails/poles/mileposts, and batched multi-part landmarks + denser trees/rocks into outer streamed sectors (with vertex colors enabled on `_ruin_mat`).
+- **Status:** Static Python verification only — NOT built in GitHub Actions or physically tested on Redmi Note 7 Pro.

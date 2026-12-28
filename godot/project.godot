@@ -1,15 +1,15 @@
 ; Engine configuration file.
-; AFTERLANE — v0.11.0-polish Vehicle, HUD & Visual Polish Update (Godot 4.4.1, GL Compatibility)
+; AFTERLANE — v0.12.0-overhaul Major Visual & Gameplay Overhaul (Godot 4.4.1, GL Compatibility)
 ; Target: Redmi Note 7 Pro (Snapdragon 675 / Adreno 612 / Android 10 / ARM64)
-; NOTE: Upgraded drivable sedan, clean survival HUD layout, upper-right minimap, dust/brake/campfire FX; Redmi validation pending.
+; NOTE: Muscle car, FK-solved driver pose, redesigned HUD, void-free minimap, enriched world; Redmi validation pending.
 
 config_version=5
 
 [application]
 
 config/name="AFTERLANE"
-config/description="AFTERLANE v0.11.0-polish — Upgraded drivable sedan with lights/indicators/dust FX, mobile landscape HUD redesign, upper-right circular minimap, collapsible Settings/Benchmark drawer, and preserved E1-E6 systems."
-config/version="0.11.0-polish"
+config/description="AFTERLANE v0.12.0-overhaul — Detailed classic American muscle car, FK-solved seated driver pose, redesigned mobile driving & walking HUD, void-free minimap atlas, and enriched Millbrook, Oakridge Farms, Westgate Depot, and outer 2 km streamed sectors."
+config/version="0.12.0-overhaul"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"

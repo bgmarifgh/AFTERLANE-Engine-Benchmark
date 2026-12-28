@@ -839,8 +839,8 @@ func _setup_world_streaming() -> void:
 		_shared_rock_mesh,
 		_shared_rock_mat
 	)
-	_sector_manager.sector_loaded.connect(func(coord: Vector2i, lod: int):
-		if lod >= SectorManager.SectorLod.MIDDLE and _hud != null:
+	_sector_manager.sector_loaded.connect(func(coord: Vector2i, _lod: int):
+		if _hud != null:
 			_hud.reveal_minimap_sector(coord)
 	)
 	for vsid in _state_store.get_visited_sector_ids():
@@ -1741,8 +1741,8 @@ func _process(raw_delta: float) -> void:
 	var t_now: float = float(Time.get_ticks_msec()) * 0.001
 
 	if _in_vehicle and _car != null:
-		# Driving input (multi-touch HUD holds + desktop keyboard)
-		var steer_in: float = _hud.drive_left - _hud.drive_right
+		# Driving input (analog steering wheel + multi-touch pedals + desktop keyboard)
+		var steer_in: float = _hud.drive_steer + (_hud.drive_left - _hud.drive_right)
 		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 			steer_in += 1.0
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
@@ -1758,34 +1758,37 @@ func _process(raw_delta: float) -> void:
 		var brake_in: float = _hud.drive_brake
 		if Input.is_key_pressed(KEY_SPACE):
 			brake_in = 1.0
+		var handbrake_in: float = _hud.drive_handbrake
+		if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_B):
+			handbrake_in = 1.0
 
-		_car.step_physics(delta, throttle_in, brake_in, rev_in, steer_in)
+		_car.step_physics(delta, throttle_in, brake_in, rev_in, steer_in, handbrake_in)
 		_player.global_transform = _car.get_driver_seat_world_transform()
 		_player_char.update_seated_steer(steer_in)
 		_last_horiz_speed = absf(_car.signed_speed)
 		_survival.update(delta, false, false, Vector2(_car.position.x, _car.position.z))
 
-		var target_fov_d: float = lerpf(BASE_FOV, 72.0, clampf(absf(_car.signed_speed) / 19.0, 0.0, 1.0))
+		var target_fov_d: float = lerpf(BASE_FOV, 73.0, clampf(absf(_car.signed_speed) / 22.0, 0.0, 1.0))
 		_camera.fov = lerpf(_camera.fov, target_fov_d, minf(1.0, delta * 6.0))
 
 		if _vehicle_cam_mode == 1:
-			# First-person cabin view looking over dashboard along car heading
-			var eye_local: Vector3 = DrivableCar.DRIVER_SEAT_LOCAL + Vector3(0.0, 0.62, -0.06)
+			# First-person muscle car cabin view calibrated to seated survivor eye height (~1.16 m) over sculpted hood
+			var eye_local: Vector3 = DrivableCar.DRIVER_SEAT_LOCAL + Vector3(0.0, 1.12, -0.04)
 			var eye_world: Vector3 = _car._chassis_pivot.global_transform * eye_local
-			var look_world: Vector3 = _car._chassis_pivot.global_transform * (eye_local + Vector3(0.0, -0.06, -12.0))
+			var look_world: Vector3 = _car._chassis_pivot.global_transform * (eye_local + Vector3(0.0, -0.10, -14.0))
 			_camera.position = eye_world
 			_camera.look_at(look_world, Vector3.UP)
 		else:
 			if absf(_car.signed_speed) > 1.2:
 				_vehicle_cam_yaw_off = lerpf(_vehicle_cam_yaw_off, 0.0, minf(1.0, delta * 2.4))
 			var cam_yaw: float = _car.vehicle_yaw + _vehicle_cam_yaw_off
-			var focus_c: Vector3 = _car.position + Vector3(0.0, 1.42, 0.0)
+			var focus_c: Vector3 = _car.position + Vector3(0.0, 1.38, 0.0)
 			var back_dir := Vector3(sin(cam_yaw), 0.0, cos(cam_yaw))
-			var lift_y: float = lerpf(2.25, 3.25, clampf((_car_cam_dist - 5.2) / 6.3, 0.0, 1.0))
+			var lift_y: float = lerpf(2.15, 3.15, clampf((_car_cam_dist - 5.2) / 6.3, 0.0, 1.0))
 			var desired_c: Vector3 = focus_c + back_dir * _car_cam_dist + Vector3(0.0, lift_y, 0.0)
 			var clamped_c: Vector3 = _layout.clamp_camera_pos(focus_c, desired_c)
 			_camera.position = _camera.position.lerp(clamped_c, minf(1.0, delta * 9.5))
-			_camera.look_at(focus_c - back_dir * 2.4, Vector3.UP)
+			_camera.look_at(focus_c - back_dir * 2.6, Vector3.UP)
 
 		_beacon.visible = false
 		_hud.set_prompt("Streaming sector..." if _car.preload_hold else "", _car.preload_hold)
@@ -1899,7 +1902,7 @@ func _process(raw_delta: float) -> void:
 
 		if _is_near_car_interact():
 			_beacon.visible = false
-			_hud.set_prompt("Tap Interact [E] — Drive Sedan", true)
+			_hud.set_prompt("Tap Interact [E] — Drive Muscle Car", true)
 		else:
 			var nearest_idx: int = _find_nearest_pickup()
 			if nearest_idx >= 0:

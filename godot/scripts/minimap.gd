@@ -57,17 +57,21 @@ void fragment() {
 	float sn = sin(rot_rad);
 	vec2 rot_d = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
 	vec2 wxz = center_world + rot_d * (radius_m * 2.0);
-	vec4 col = vec4(0.05, 0.065, 0.06, 1.0);
+	vec4 col = vec4(0.18, 0.21, 0.19, 1.0);
 	if (abs(wxz.x) <= 128.0 && abs(wxz.y) <= 128.0) {
 		vec2 ouv = (wxz + vec2(128.0)) / 256.0;
 		col = texture(map_tex, ouv);
 	} else if (abs(wxz.x) <= 1024.0 && abs(wxz.y) <= 1024.0) {
 		vec2 auv = (wxz + vec2(1024.0)) / 2048.0;
 		col = texture(atlas_tex, auv);
+	} else {
+		// Distinct muted hatched boundary for out-of-bounds area beyond 2 km core (never black void!)
+		float stripe = step(0.5, fract((wxz.x + wxz.y) * 0.035));
+		col = vec4(mix(vec3(0.15, 0.17, 0.17), vec3(0.22, 0.20, 0.16), stripe), 1.0);
 	}
 	// Subtle tactical radial vignette inside bezel
-	float vig = smoothstep(0.36, 0.495, r);
-	col.rgb = mix(col.rgb, col.rgb * 0.62, vig);
+	float vig = smoothstep(0.38, 0.495, r);
+	col.rgb = mix(col.rgb, col.rgb * 0.72, vig);
 	float rim_aa = 1.0 - smoothstep(0.482, 0.495, r);
 	COLOR = vec4(col.rgb, rim_aa * 0.96);
 }
@@ -174,26 +178,81 @@ func _build_base_texture() -> void:
 
 	_base_tex = ImageTexture.create_from_image(img)
 
+func _sample_outer_color(wx: float, wz: float, discovered: bool) -> Color:
+	var h: float = WorldLayout.sample_height(wx, wz)
+	var hx: float = WorldLayout.sample_height(wx + 4.0, wz) - h
+	var hz: float = WorldLayout.sample_height(wx, wz + 4.0) - h
+	var shade: float = clampf(1.0 + (-hx * 0.48 - hz * 0.42) * 0.45, 0.78, 1.18)
+
+	var fd: float = WorldLayout.woodland_density(wx, wz)
+	var rock_w: float = WorldLayout.rock_slope_factor(wx, wz)
+	var trail_w: float = WorldLayout.dirt_path_factor(wx, wz)
+	var rw: float = WorldLayout.road_factor(wx, wz)
+	var paved: bool = WorldLayout.is_on_paved_road(wx, wz)
+	var in_river: bool = WorldLayout.is_in_river(wx, wz, 0.0)
+	var on_bridge: bool = WorldLayout.is_on_bridge(wx, wz)
+
+	var col := Color(0.20, 0.25, 0.18)
+	col = col.lerp(Color(0.28, 0.29, 0.23), clampf(h / 16.0, 0.0, 0.62))
+	col = col.lerp(Color(0.11, 0.17, 0.12), clampf(fd * 0.88, 0.0, 0.88))
+	col = col.lerp(Color(0.30, 0.29, 0.27), clampf(rock_w * 0.55, 0.0, 0.55))
+	if in_river:
+		col = Color(0.15, 0.34, 0.46)
+	if trail_w > 0.12 and (not in_river or on_bridge):
+		col = col.lerp(Color(0.42, 0.35, 0.25), clampf(trail_w * 0.82, 0.0, 0.82))
+	if rw > 0.08 and (not in_river or on_bridge):
+		col = col.lerp(Color(0.52, 0.44, 0.34), clampf(rw * 0.95, 0.0, 0.95))
+	if paved:
+		col = Color(0.34, 0.35, 0.37)
+	if on_bridge:
+		col = Color(0.68, 0.64, 0.56)
+
+	col = Color(col.r * shade, col.g * shade, col.b * shade, 1.0)
+	if not discovered:
+		# Readable muted slate-sage "uncharted topo" tint (NEVER pitch-black!)
+		var lum: float = col.r * 0.30 + col.g * 0.55 + col.b * 0.15
+		col = col.lerp(Color(lum * 0.92 + 0.05, lum * 0.96 + 0.06, lum * 0.92 + 0.06, 1.0), 0.48)
+		col.a = 1.0
+	if absf(absf(wx) - WorldLayout.PLAYABLE_HALF) < 3.5 or absf(absf(wz) - WorldLayout.PLAYABLE_HALF) < 3.5:
+		col = Color(0.76, 0.56, 0.26, 1.0)
+	return col
+
 func _init_world_atlas() -> void:
-	## Allocates ONE 512x512 RGBA8 fog-of-war atlas covering the 8x8 (2,048 m x 2,048 m) grid.
-	## Outer sectors remain dark unexplored fog until reveal_sector() is called upon loading/visiting!
+	## Allocates ONE 512x512 RGBA8 world atlas covering the 8x8 (2,048 m x 2,048 m) grid.
+	## Pre-bakes a fast coarse muted topographic relief (2x2 px cells = 65k samples) so traversable
+	## terrain never renders as pitch-black void. reveal_sector() upgrades visited tiles to crisp 1:1.
 	_atlas_img = Image.create(ATLAS_SIZE_PX, ATLAS_SIZE_PX, false, Image.FORMAT_RGBA8)
-	_atlas_img.fill(Color(0.055, 0.068, 0.062, 1.0))
+	var step_px: float = WorldLayout.TARGET_WORLD_SIZE / float(ATLAS_SIZE_PX) # 4.0 m/px
+	var half_w: float = WorldLayout.TARGET_WORLD_SIZE * 0.5 # 1024 m
+	for py in range(0, ATLAS_SIZE_PX, 2):
+		var wz: float = -half_w + (float(py) + 1.0) * step_px
+		for px in range(0, ATLAS_SIZE_PX, 2):
+			var wx: float = -half_w + (float(px) + 1.0) * step_px
+			var c: Color = _sample_outer_color(wx, wz, false)
+			_atlas_img.set_pixel(px, py, c)
+			_atlas_img.set_pixel(px + 1, py, c)
+			_atlas_img.set_pixel(px, py + 1, c)
+			_atlas_img.set_pixel(px + 1, py + 1, c)
+
+	# Subtle dashed sector grid lines (256m grid)
 	for gx in range(ATLAS_SIZE_PX):
 		if gx % ATLAS_TILE_PX == 0:
-			for gy in range(0, ATLAS_SIZE_PX, 2):
-				_atlas_img.set_pixel(gx, gy, Color(0.14, 0.17, 0.15, 1.0))
+			for gy in range(0, ATLAS_SIZE_PX, 3):
+				var bc: Color = _atlas_img.get_pixel(gx, gy)
+				_atlas_img.set_pixel(gx, gy, bc.lerp(Color(0.46, 0.52, 0.46, 1.0), 0.32))
 	for gy in range(ATLAS_SIZE_PX):
 		if gy % ATLAS_TILE_PX == 0:
-			for gx in range(0, ATLAS_SIZE_PX, 2):
-				_atlas_img.set_pixel(gx, gy, Color(0.14, 0.17, 0.15, 1.0))
+			for gx in range(0, ATLAS_SIZE_PX, 3):
+				var bc: Color = _atlas_img.get_pixel(gx, gy)
+				_atlas_img.set_pixel(gx, gy, bc.lerp(Color(0.46, 0.52, 0.46, 1.0), 0.32))
+
 	_revealed_sectors.clear()
 	_revealed_sectors[WorldLayout.sector_id(Vector2i(0, 0))] = true
 	revealed_sector_count = 1
 	_atlas_tex = ImageTexture.create_from_image(_atlas_img)
 
 func reveal_sector(coord: Vector2i) -> void:
-	## Lazily bakes a 64x64 pixel tile for a newly loaded/visited sector and updates atlas GPU texture.
+	## Upgrades a 64x64 pixel tile for a newly loaded/visited sector to crisp full-contrast detail.
 	if _atlas_img == null or _atlas_tex == null or not WorldLayout.is_valid_sector(coord):
 		return
 	var sid: String = WorldLayout.sector_id(coord)
@@ -211,21 +270,7 @@ func reveal_sector(coord: Vector2i) -> void:
 		var wz: float = ctr.y - half + (float(py) + 0.5) * step
 		for px in range(ATLAS_TILE_PX):
 			var wx: float = ctr.x - half + (float(px) + 0.5) * step
-			var h: float = WorldLayout.sample_height(wx, wz)
-			var fd: float = WorldLayout.woodland_density(wx, wz)
-			var rw: float = WorldLayout.road_factor(wx, wz)
-			var in_river: bool = (coord.x == 0) and WorldLayout.is_in_river(wx, wz, 0.0)
-			var col := Color(0.18, 0.24, 0.16)
-			col = col.lerp(Color(0.25, 0.26, 0.20), clampf(h / 16.0, 0.0, 0.6))
-			col = col.lerp(Color(0.09, 0.15, 0.10), clampf(fd * 0.88, 0.0, 0.88))
-			if in_river:
-				col = Color(0.15, 0.33, 0.44)
-			elif rw > 0.10:
-				col = col.lerp(Color(0.50, 0.43, 0.33), clampf(rw * 0.95, 0.0, 0.95))
-			# Subtle playable outer border line (+/-1000 m)
-			if absf(absf(wx) - WorldLayout.PLAYABLE_HALF) < 3.0 or absf(absf(wz) - WorldLayout.PLAYABLE_HALF) < 3.0:
-				col = Color(0.76, 0.54, 0.24, 1.0)
-			_atlas_img.set_pixel(ox + px, oy + py, col)
+			_atlas_img.set_pixel(ox + px, oy + py, _sample_outer_color(wx, wz, true))
 
 	_atlas_tex.update(_atlas_img)
 	_revealed_sectors[sid] = true
