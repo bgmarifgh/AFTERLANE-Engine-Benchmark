@@ -9,6 +9,8 @@ uniform vec3 shallow_color : source_color = vec3(0.24, 0.30, 0.27);
 uniform vec3 deep_color : source_color = vec3(0.09, 0.17, 0.20);
 uniform vec3 foam_color : source_color = vec3(0.66, 0.70, 0.68);
 uniform float flow_speed = 0.62;
+uniform float rain_intensity = 0.0;
+uniform float wind_strength = 0.22;
 
 varying vec3 v_world_pos;
 
@@ -40,21 +42,32 @@ void fragment() {
 	float is_ditch = COLOR.r;
 	float depth_f = clamp(COLOR.a, 0.0, 1.0);
 
+	float wind_boost = 1.0 + wind_strength * 0.65;
 	vec2 flow_dir = mix(vec2(0.0, -1.0), vec2(-1.0, 0.0), is_ditch);
-	vec2 uv_a = wp * 0.42 + flow_dir * TIME * flow_speed * 0.38;
-	vec2 uv_b = wp * 0.78 + flow_dir * TIME * flow_speed * 0.56 + vec2(3.7, 9.1);
+	vec2 uv_a = wp * 0.42 + flow_dir * TIME * flow_speed * 0.38 * wind_boost;
+	vec2 uv_b = wp * 0.78 + flow_dir * TIME * flow_speed * 0.56 * wind_boost + vec2(3.7, 9.1);
 
 	float n1 = vnoise(uv_a);
 	float n2 = vnoise(uv_b);
 	float ripple = (n1 * 0.58 + n2 * 0.42) - 0.5;
 
-	// Subtle procedural normal perturbation for sunlit water shimmer
-	float nx = (vnoise(uv_a + vec2(0.18, 0.0)) - n1) * 1.4;
-	float nz = (vnoise(uv_b + vec2(0.0, 0.18)) - n2) * 1.4;
+	// Subtle raindrop ring perturbation when raining
+	float rain_ring = 0.0;
+	if (rain_intensity > 0.05) {
+		vec2 cell = floor(wp * 1.35);
+		vec2 loc = fract(wp * 1.35) - 0.5;
+		float phase = fract(TIME * 1.8 + hash21(cell));
+		float d = length(loc);
+		rain_ring = sin((d - phase * 0.46) * 38.0) * (1.0 - phase) * (1.0 - smoothstep(0.0, 0.48, d)) * rain_intensity;
+	}
+
+	// Subtle procedural normal perturbation for sunlit water shimmer + wind/rain chop
+	float nx = (vnoise(uv_a + vec2(0.18, 0.0)) - n1) * (1.4 + wind_strength * 0.8) + rain_ring * 0.8;
+	float nz = (vnoise(uv_b + vec2(0.0, 0.18)) - n2) * (1.4 + wind_strength * 0.8) + rain_ring * 0.8;
 	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(nx * 0.22, 0.0, nz * 0.22, 0.0)).xyz);
 
 	vec3 base_col = mix(shallow_color, deep_color, smoothstep(0.08, 0.78, depth_f));
-	base_col += vec3(0.03, 0.04, 0.04) * ripple;
+	base_col += vec3(0.03, 0.04, 0.04) * ripple + vec3(0.05, 0.06, 0.06) * abs(rain_ring);
 
 	// Soft subtle bank/ripple foam without cartoon white outlines
 	float bank_foam = (1.0 - smoothstep(0.02, 0.28, depth_f)) * smoothstep(-0.08, 0.24, ripple);

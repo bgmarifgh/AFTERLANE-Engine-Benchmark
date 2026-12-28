@@ -257,7 +257,12 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 		"exterior_buildings": 4,
 		"total_buildings": layout.buildings_meta.size(),
 		"parked_wrecks": 3,
-		"utility_poles": 10
+		"utility_poles": 10,
+		"wet_mats": [
+			{"mat": mat_asphalt, "wet_rough": 0.24, "darken": 0.64},
+			{"mat": mat_concrete, "wet_rough": 0.36, "darken": 0.72},
+			{"mat": mat_roof, "wet_rough": 0.28, "darken": 0.74}
+		]
 	}
 
 static func _add_committed_mesh(

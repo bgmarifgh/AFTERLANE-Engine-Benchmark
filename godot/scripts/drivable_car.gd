@@ -39,12 +39,18 @@ var _chassis_pivot: Node3D
 var _steering_wheel: Node3D
 var _wheel_pivots: Array[Node3D] = [] # FL, FR, RL, RR
 var _wheel_spin_nodes: Array[Node3D] = []
+var _body_mat: StandardMaterial3D
+var _trim_mat: StandardMaterial3D
+var _tire_mat: StandardMaterial3D
+var _glass_mat: StandardMaterial3D
 var _headlight_l: SpotLight3D
 var _headlight_r: SpotLight3D
 var _headlight_lens_mat: StandardMaterial3D
 var _taillight_mat: StandardMaterial3D
 var _engine_audio: AudioStreamPlayer3D
 var _tire_audio: AudioStreamPlayer3D
+var _wetness: float = 0.0
+var _rain_intensity: float = 0.0
 
 var _chassis_pitch: float = 0.0
 var _chassis_roll: float = 0.0
@@ -103,6 +109,10 @@ func _build_visual_car() -> void:
 	glass_mat.roughness = 0.18
 	glass_mat.metallic = 0.30
 	glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	_body_mat = body_mat
+	_trim_mat = trim_mat
+	_glass_mat = glass_mat
 
 	_headlight_lens_mat = StandardMaterial3D.new()
 	_headlight_lens_mat.albedo_color = Color(0.76, 0.74, 0.66)
@@ -187,6 +197,7 @@ func _build_visual_car() -> void:
 
 	# 4 articulated wheels (FL, FR, RL, RR)
 	var tire_mat := _make_car_mat(Color(0.09, 0.09, 0.10), 0.94, 0.04)
+	_tire_mat = tire_mat
 	var wheel_coords: Array[Vector3] = [
 		Vector3(-TRACK_HALF, WHEEL_RADIUS, -WHEELBASE_HALF),
 		Vector3( TRACK_HALF, WHEEL_RADIUS, -WHEELBASE_HALF),
@@ -305,6 +316,21 @@ func apply_quality_lights(allow_spotlights: bool) -> void:
 	if _headlight_r != null:
 		_headlight_r.visible = headlights_on and allow_spotlights
 
+func apply_weather(wetness: float, rain_intensity: float) -> void:
+	_wetness = clampf(wetness, 0.0, 1.0)
+	_rain_intensity = clampf(rain_intensity, 0.0, 1.0)
+	if _body_mat != null:
+		var d: float = lerpf(1.0, 0.76, _wetness)
+		_body_mat.albedo_color = Color(0.24 * d, 0.32 * d, 0.36 * d)
+		_body_mat.roughness = lerpf(0.62, 0.16, _wetness)
+		_body_mat.metallic = lerpf(0.28, 0.42, _wetness)
+	if _trim_mat != null:
+		_trim_mat.roughness = lerpf(0.88, 0.34, _wetness)
+	if _tire_mat != null:
+		_tire_mat.roughness = lerpf(0.94, 0.42, _wetness)
+	if _glass_mat != null:
+		_glass_mat.roughness = lerpf(0.18, 0.06, _wetness)
+
 func get_driver_seat_world_transform() -> Transform3D:
 	return _chassis_pivot.global_transform * Transform3D(Basis.IDENTITY, DRIVER_SEAT_LOCAL)
 
@@ -380,6 +406,11 @@ func step_physics(delta: float, throttle: float, brake: float, reverse_in: float
 		grip = 2.8
 		drag = 1.65
 
+	# Subtle physically justified wet-surface handling (responsive steering & braking preserved)
+	var wet_grip_mul: float = lerpf(1.0, 0.86 if surface_type == "asphalt" else 0.88, _wetness)
+	grip *= wet_grip_mul
+	var eff_brake_rate: float = BRAKE_RATE * lerpf(1.0, 0.90, _wetness)
+
 	var fwd := Vector2(-sin(vehicle_yaw), -cos(vehicle_yaw))
 	var right := Vector2(cos(vehicle_yaw), -sin(vehicle_yaw))
 	var fwd_v: float = velocity_xz.dot(fwd)
@@ -402,13 +433,13 @@ func step_physics(delta: float, throttle: float, brake: float, reverse_in: float
 		accel += ACCEL_RATE * throttle * (0.40 + 0.60 * torque_fade)
 	if reverse_in > 0.01 and is_occupied:
 		if fwd_v > 0.8:
-			accel -= BRAKE_RATE * reverse_in
+			accel -= eff_brake_rate * reverse_in
 		else:
 			var rev_fade: float = clampf(1.0 - maxf(0.0, -fwd_v) / MAX_REVERSE_SPEED, 0.0, 1.0)
 			accel -= REVERSE_ACCEL * reverse_in * (0.45 + 0.55 * rev_fade)
 	if brake > 0.01 and is_occupied:
 		if absf(fwd_v) > 0.15:
-			accel -= signf(fwd_v) * BRAKE_RATE * brake
+			accel -= signf(fwd_v) * eff_brake_rate * brake
 		else:
 			fwd_v = 0.0
 
@@ -511,7 +542,8 @@ func _update_audio(throttle: float, reverse_in: float) -> void:
 			if not _tire_audio.playing:
 				_tire_audio.play()
 			var surf_gain: float = 0.0 if surface_type == "asphalt" else (4.0 if surface_type == "gravel" else (5.0 if surface_type == "water" else 2.5))
-			_tire_audio.volume_db = lerpf(-30.0, -14.0, spd_f) + surf_gain
-			_tire_audio.pitch_scale = lerpf(0.65, 1.45, spd_f)
+			var wet_hiss: float = _wetness * 3.5 if surface_type != "water" else 0.0
+			_tire_audio.volume_db = lerpf(-30.0, -14.0, spd_f) + surf_gain + wet_hiss
+			_tire_audio.pitch_scale = lerpf(0.65, 1.45, spd_f) + _rain_intensity * 0.08
 		else:
 			_tire_audio.stop()

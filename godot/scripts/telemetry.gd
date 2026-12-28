@@ -60,6 +60,20 @@ var _river_ms_sum: float = 0.0
 var _river_count: int = 0
 var _river_draws_sum: int = 0
 
+# E5 per-weather performance diagnostic accumulators
+var _wx_clear_ms_sum: float = 0.0
+var _wx_clear_count: int = 0
+var _wx_clear_draws_sum: int = 0
+var _wx_cloudy_ms_sum: float = 0.0
+var _wx_cloudy_count: int = 0
+var _wx_cloudy_draws_sum: int = 0
+var _wx_rain_ms_sum: float = 0.0
+var _wx_rain_count: int = 0
+var _wx_rain_draws_sum: int = 0
+var _wx_fog_ms_sum: float = 0.0
+var _wx_fog_count: int = 0
+var _wx_fog_draws_sum: int = 0
+
 var last_stats: Dictionary = {
 	"avg_fps": 0.0,
 	"low_1pct_fps": 0.0,
@@ -85,7 +99,8 @@ func record_frame(
 	forest_zone: String = "open_clearing",
 	visible_trees: int = 0,
 	is_driving: bool = false,
-	speed_kmh: float = 0.0
+	speed_kmh: float = 0.0,
+	weather_state: String = "CLEAR"
 ) -> String:
 	## Records a frame sample and returns a short event string on phase transitions (or "").
 	var clamped_ms: float = clampf(frame_ms, 0.5, 250.0)
@@ -157,6 +172,24 @@ func record_frame(
 		_drive_draws_sum += draws
 		_drive_speed_sum += speed_kmh
 		_drive_count += 1
+
+	# Split frame metrics per E5 weather state
+	if weather_state == "RAIN":
+		if _wx_rain_count >= 3600:
+			_wx_rain_ms_sum *= 0.5; _wx_rain_draws_sum = int(_wx_rain_draws_sum * 0.5); _wx_rain_count = int(_wx_rain_count * 0.5)
+		_wx_rain_ms_sum += clamped_ms; _wx_rain_draws_sum += draws; _wx_rain_count += 1
+	elif weather_state == "FOG":
+		if _wx_fog_count >= 3600:
+			_wx_fog_ms_sum *= 0.5; _wx_fog_draws_sum = int(_wx_fog_draws_sum * 0.5); _wx_fog_count = int(_wx_fog_count * 0.5)
+		_wx_fog_ms_sum += clamped_ms; _wx_fog_draws_sum += draws; _wx_fog_count += 1
+	elif weather_state == "CLOUDY":
+		if _wx_cloudy_count >= 3600:
+			_wx_cloudy_ms_sum *= 0.5; _wx_cloudy_draws_sum = int(_wx_cloudy_draws_sum * 0.5); _wx_cloudy_count = int(_wx_cloudy_count * 0.5)
+		_wx_cloudy_ms_sum += clamped_ms; _wx_cloudy_draws_sum += draws; _wx_cloudy_count += 1
+	else:
+		if _wx_clear_count >= 3600:
+			_wx_clear_ms_sum *= 0.5; _wx_clear_draws_sum = int(_wx_clear_draws_sum * 0.5); _wx_clear_count = int(_wx_clear_count * 0.5)
+		_wx_clear_ms_sum += clamped_ms; _wx_clear_draws_sum += draws; _wx_clear_count += 1
 
 	if phase == "warmup":
 		elapsed += delta
@@ -230,6 +263,10 @@ func start_benchmark() -> void:
 	_farm_ms_sum = 0.0; _farm_count = 0; _farm_draws_sum = 0
 	_river_ms_sum = 0.0; _river_count = 0; _river_draws_sum = 0
 	_drive_ms_sum = 0.0; _drive_count = 0; _drive_draws_sum = 0; _drive_speed_sum = 0.0
+	_wx_clear_ms_sum = 0.0; _wx_clear_count = 0; _wx_clear_draws_sum = 0
+	_wx_cloudy_ms_sum = 0.0; _wx_cloudy_count = 0; _wx_cloudy_draws_sum = 0
+	_wx_rain_ms_sum = 0.0; _wx_rain_count = 0; _wx_rain_draws_sum = 0
+	_wx_fog_ms_sum = 0.0; _wx_fog_count = 0; _wx_fog_draws_sum = 0
 	if _recorded.size() < MAX_RECORD_SAMPLES:
 		_recorded.resize(MAX_RECORD_SAMPLES)
 
@@ -247,6 +284,30 @@ func get_e4_districts_summary() -> Dictionary:
 		"river_fps": river_fps,
 		"river_samples": _river_count,
 		"river_avg_draws": float(_river_draws_sum) / float(maxi(1, _river_count)) if _river_count > 0 else 0.0
+	}
+
+func get_weather_summary() -> Dictionary:
+	return {
+		"clear": {
+			"avg_fps": 1000.0 / maxf(_wx_clear_ms_sum / float(maxi(1, _wx_clear_count)), 0.001) if _wx_clear_count > 0 else 0.0,
+			"samples": _wx_clear_count,
+			"avg_draws": float(_wx_clear_draws_sum) / float(maxi(1, _wx_clear_count)) if _wx_clear_count > 0 else 0.0
+		},
+		"cloudy": {
+			"avg_fps": 1000.0 / maxf(_wx_cloudy_ms_sum / float(maxi(1, _wx_cloudy_count)), 0.001) if _wx_cloudy_count > 0 else 0.0,
+			"samples": _wx_cloudy_count,
+			"avg_draws": float(_wx_cloudy_draws_sum) / float(maxi(1, _wx_cloudy_count)) if _wx_cloudy_count > 0 else 0.0
+		},
+		"rain": {
+			"avg_fps": 1000.0 / maxf(_wx_rain_ms_sum / float(maxi(1, _wx_rain_count)), 0.001) if _wx_rain_count > 0 else 0.0,
+			"samples": _wx_rain_count,
+			"avg_draws": float(_wx_rain_draws_sum) / float(maxi(1, _wx_rain_count)) if _wx_rain_count > 0 else 0.0
+		},
+		"fog": {
+			"avg_fps": 1000.0 / maxf(_wx_fog_ms_sum / float(maxi(1, _wx_fog_count)), 0.001) if _wx_fog_count > 0 else 0.0,
+			"samples": _wx_fog_count,
+			"avg_draws": float(_wx_fog_draws_sum) / float(maxi(1, _wx_fog_count)) if _wx_fog_count > 0 else 0.0
+		}
 	}
 
 func phase_button_label() -> String:
@@ -323,8 +384,8 @@ func export_json(scene_config: Dictionary) -> String:
 	var ver_info: Dictionary = Engine.get_version_info()
 	var payload := {
 		"app": "AFTERLANE",
-		"phase": "environment_e4_industrial_farms_river",
-		"version": "0.8.0-e4",
+		"phase": "environment_e5_dynamic_weather",
+		"version": "0.9.0-e5",
 		"engine": "godot_" + str(ver_info.get("string", "4.4.1")),
 		"renderer": "gl_compatibility",
 		"gpu_adapter": RenderingServer.get_video_adapter_name(),
@@ -344,6 +405,7 @@ func export_json(scene_config: Dictionary) -> String:
 		"open_vs_dense_forest": get_forest_zone_summary(),
 		"town_vs_forest_driving": get_town_driving_summary(),
 		"e4_districts": get_e4_districts_summary(),
+		"weather_states": get_weather_summary(),
 		"scene_config": scene_config,
 		"benchmark_phase": phase,
 		"recording_duration_sec": elapsed if phase != "idle" else 0.0,

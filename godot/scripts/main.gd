@@ -98,6 +98,10 @@ var _telemetry: TelemetryRecorder
 var _hud: SurvivalHud
 
 var _shared_mat: StandardMaterial3D
+var _terrain_mat: Material
+var _weather: WeatherController
+var _wind_foliage_mats: Array = []
+var _wind_bark_mats: Array = []
 var _env: Environment
 var _sky_mat: ProceduralSkyMaterial
 var _sun: DirectionalLight3D
@@ -145,6 +149,9 @@ var _day_number: int = 1
 var _day_progress: float = 0.31 # Crisp early morning sunlight (~07:26) framing terrain relief
 var _cycle_enabled: bool = true
 var _sky_update_timer: float = 0.0
+var _weather_car_timer: float = 0.0
+var _last_day_f: float = 0.7
+var _last_twilight_w: float = 0.3
 
 var _boot_start_usec: int = 0
 var _first_frame_done: bool = false
@@ -178,6 +185,7 @@ func _ready() -> void:
 	_build_logs_and_stumps()
 	_build_bushes()
 	_build_micro_ground_details()
+	_setup_weather()
 	_build_pickups()
 	_build_campfire()
 	_build_drivable_car()
@@ -187,6 +195,7 @@ func _ready() -> void:
 
 	_apply_quality_preset(_quality_idx, false)
 	_apply_day_night(_day_progress)
+	_hud.set_weather_label(_weather.get_short_label(), _weather.auto_cycle)
 	_update_chunk_lods()
 	_hud.update_survival(_survival)
 
@@ -231,7 +240,8 @@ func _build_terrain() -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = "Terrain"
 	mi.mesh = MeshFactory.build_terrain_mesh(72)
-	mi.material_override = MeshFactory.make_terrain_shader_material()
+	_terrain_mat = MeshFactory.make_terrain_shader_material()
+	mi.material_override = _terrain_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
@@ -306,14 +316,18 @@ func _set_shadow_recursive(node: Node, mode: GeometryInstance3D.ShadowCastingSet
 		_set_shadow_recursive(child, mode)
 
 func _build_chunked_environment() -> void:
-	var bark_mat := MeshFactory.make_pbr_material("bark_albedo.jpg", "bark_normal.jpg", 0.94, 1.0, 0.90)
-	var dead_bark_mat := MeshFactory.make_pbr_material("bark_albedo.jpg", "bark_normal.jpg", 0.96, 1.0, 0.95)
-	dead_bark_mat.albedo_color = Color(0.66, 0.64, 0.59) # Weathered bleached snag bark (0 extra VRAM)
+	var bark_mat: Material = MeshFactory.make_wind_bark_material("bark_albedo.jpg", "bark_normal.jpg", Color.WHITE, 0.90, 0.14, 6.5)
+	var dead_bark_mat: Material = MeshFactory.make_wind_bark_material("bark_albedo.jpg", "bark_normal.jpg", Color(0.66, 0.64, 0.59), 0.95, 0.08, 6.5)
+	_wind_bark_mats.append(bark_mat)
+	_wind_bark_mats.append(dead_bark_mat)
 
-	var spruce_leaf := MeshFactory.make_foliage_material("foliage_spruce.png", 0.42)
-	var pine_leaf := MeshFactory.make_foliage_material("foliage_pine.png", 0.40)
-	var broad_leaf := MeshFactory.make_foliage_material("foliage_broadleaf.png", 0.44)
-	var variant_leaf_mats: Array[StandardMaterial3D] = [
+	var spruce_leaf: Material = MeshFactory.make_wind_foliage_material("foliage_spruce.png", 0.42, 0.14, 6.5)
+	var pine_leaf: Material = MeshFactory.make_wind_foliage_material("foliage_pine.png", 0.40, 0.14, 6.5)
+	var broad_leaf: Material = MeshFactory.make_wind_foliage_material("foliage_broadleaf.png", 0.44, 0.14, 6.5)
+	_wind_foliage_mats.append(spruce_leaf)
+	_wind_foliage_mats.append(pine_leaf)
+	_wind_foliage_mats.append(broad_leaf)
+	var variant_leaf_mats: Array[Material] = [
 		spruce_leaf,
 		pine_leaf,
 		broad_leaf,
@@ -546,7 +560,8 @@ func _build_logs_and_stumps() -> void:
 			_stump_chunks_data.append({"center": center, "node": snode})
 
 func _build_bushes() -> void:
-	var bush_leaf_mat := MeshFactory.make_foliage_material("foliage_broadleaf.png", 0.44)
+	var bush_leaf_mat: Material = MeshFactory.make_wind_foliage_material("foliage_broadleaf.png", 0.44, 0.12, 1.5)
+	_wind_foliage_mats.append(bush_leaf_mat)
 	var bush_meshes: Array[ArrayMesh] = [
 		MeshFactory.build_bush_mesh(0, bush_leaf_mat),
 		MeshFactory.build_bush_mesh(1, bush_leaf_mat)
@@ -595,10 +610,12 @@ func _build_bushes() -> void:
 
 func _build_micro_ground_details() -> void:
 	## 8x8 (32m) micro-chunks for near-player details (half-diagonal 22.6m -> +23m margin).
-	var fern_mat := MeshFactory.make_foliage_material("foliage_fern.png", 0.38)
+	var fern_mat: Material = MeshFactory.make_wind_foliage_material("foliage_fern.png", 0.38, 0.08, 0.9)
+	_wind_foliage_mats.append(fern_mat)
 	var fern_mesh := MeshFactory.build_fern_mesh()
 
-	var grass_mat := MeshFactory.make_foliage_material("foliage_grass.png", 0.40)
+	var grass_mat: Material = MeshFactory.make_wind_foliage_material("foliage_grass.png", 0.40, 0.11, 0.7)
+	_wind_foliage_mats.append(grass_mat)
 	var grass_mesh := MeshFactory.build_grass_tuft_mesh()
 
 	var branch_mat := MeshFactory.make_pbr_material("bark_albedo.jpg", "bark_normal.jpg", 0.96, 1.0, 0.90)
@@ -745,6 +762,24 @@ func _build_micro_ground_details() -> void:
 			add_child(dbnode)
 			_debris_chunks_data.append({"center": center, "node": dbnode})
 
+func _setup_weather() -> void:
+	var e4_foliage: Variant = _e4_info.get("wind_foliage_mats", [])
+	if e4_foliage is Array:
+		for fm in (e4_foliage as Array):
+			_wind_foliage_mats.append(fm)
+	var wet_entries: Array = []
+	var town_wet: Variant = _town_info.get("wet_mats", [])
+	if town_wet is Array:
+		wet_entries.append_array(town_wet as Array)
+	var e4_wet: Variant = _e4_info.get("wet_mats", [])
+	if e4_wet is Array:
+		wet_entries.append_array(e4_wet as Array)
+	var water_mat: Material = _e4_info.get("water_mat", null) as Material
+	_weather = WeatherController.new()
+	_weather.name = "WeatherController"
+	add_child(_weather)
+	_weather.setup(self, _layout, _terrain_mat, water_mat, _wind_foliage_mats, _wind_bark_mats, wet_entries)
+
 func _build_pickups() -> void:
 	_pickup_mm = MultiMesh.new()
 	_pickup_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -862,6 +897,7 @@ func _build_hud() -> void:
 		_hud.set_cycle_enabled(_cycle_enabled)
 		_hud.show_toast("Day/night cycle ON" if _cycle_enabled else "Day/night cycle paused")
 	)
+	_hud.weather_cycle_pressed.connect(_cycle_weather_manual)
 	_hud.cycle_quality_pressed.connect(func():
 		_quality_idx = (_quality_idx + 1) % QUALITY_PRESETS.size()
 		_apply_quality_preset(_quality_idx, true)
@@ -957,7 +993,11 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 
 	_camera.far = float(p["cam_far"])
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC if bool(p["filmic"]) else Environment.TONE_MAPPER_LINEAR
-	_env.fog_density = 0.0056 if idx == 0 else (0.0046 if idx == 1 else 0.0040)
+	if _weather != null:
+		_weather.apply_quality_preset(idx)
+		_env.fog_density = _weather.get_fog_density_for_preset(idx)
+	else:
+		_env.fog_density = 0.0056 if idx == 0 else (0.0046 if idx == 1 else 0.0040)
 	var prop_vis: float = float(p["prop_end"]) + 46.0
 	var bush_vis: float = float(p["bush_end"]) + 46.0
 	var fern_vis: float = float(p["fern_end"]) + 23.0
@@ -1156,9 +1196,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif k.keycode == KEY_P:
 			_cycle_enabled = not _cycle_enabled
 			_hud.set_cycle_enabled(_cycle_enabled)
+		elif k.keycode == KEY_T:
+			_cycle_weather_manual()
+		elif k.keycode == KEY_Y and _weather != null:
+			var auto_on: bool = _weather.toggle_auto_cycle()
+			_hud.set_weather_label(_weather.get_short_label(), auto_on)
+			_hud.show_toast("Weather auto-cycle ON" if auto_on else "Weather locked (manual)")
 		elif k.keycode == KEY_Q:
 			_quality_idx = (_quality_idx + 1) % QUALITY_PRESETS.size()
 			_apply_quality_preset(_quality_idx, true)
+
+func _cycle_weather_manual() -> void:
+	if _weather == null:
+		return
+	var nxt: WeatherController.WeatherState = _weather.cycle_weather(4.5)
+	_hud.set_weather_label(_weather.get_short_label(), _weather.auto_cycle)
+	_hud.show_toast("Weather → " + WeatherController.STATE_NAMES[int(nxt)] + " (T: cycle, Y: auto)", 2.8)
 
 func _try_jump() -> void:
 	_intro_active = false
@@ -1267,10 +1320,22 @@ func _apply_day_night(progress: float) -> void:
 
 	var day_f: float = clampf((elev + 0.18) / 0.88, 0.0, 1.0)
 	var twilight_w: float = clampf(1.0 - absf(day_f - 0.36) / 0.34, 0.0, 1.0)
+	_last_day_f = day_f
+	_last_twilight_w = twilight_w
+
+	var wx_sun_dim: float = _weather.sun_dim if _weather != null else 1.0
+	var wx_amb_mul: float = _weather.ambient_mul if _weather != null else 1.0
+	var wx_desat: float = _weather.sky_desat if _weather != null else 0.0
+	var wx_flash: float = _weather.thunder_flash if _weather != null else 0.0
+	var wx_fog_density: float = _weather.get_fog_density_for_preset(_quality_idx) if _weather != null else (0.0056 if _quality_idx == 0 else (0.0046 if _quality_idx == 1 else 0.0040))
 
 	# Grounded post-apocalyptic natural sky gradient (no saturated cyan/neon cartoon tones)
 	var sky_top: Color = Color(0.03, 0.05, 0.09).lerp(Color(0.24, 0.35, 0.49), day_f).lerp(Color(0.26, 0.25, 0.33), twilight_w * 0.55)
 	var sky_hor: Color = Color(0.07, 0.09, 0.14).lerp(Color(0.56, 0.61, 0.65), day_f).lerp(Color(0.68, 0.45, 0.30), twilight_w * 0.78)
+	var overcast_top: Color = Color(0.04, 0.05, 0.08).lerp(Color(0.32, 0.36, 0.40), day_f)
+	var overcast_hor: Color = Color(0.07, 0.08, 0.11).lerp(Color(0.46, 0.49, 0.52), day_f)
+	sky_top = sky_top.lerp(overcast_top, wx_desat * 0.72)
+	sky_hor = sky_hor.lerp(overcast_hor, wx_desat * 0.78)
 	var gnd_hor: Color = sky_hor.darkened(0.22)
 	var gnd_bot: Color = Color(0.05, 0.06, 0.07).lerp(Color(0.21, 0.22, 0.19), day_f)
 
@@ -1279,11 +1344,12 @@ func _apply_day_night(progress: float) -> void:
 	_sky_mat.ground_horizon_color = gnd_hor
 	_sky_mat.ground_bottom_color = gnd_bot
 
-	_env.fog_light_color = sky_hor
-	_env.ambient_light_color = Color(0.32, 0.40, 0.52).lerp(Color(0.64, 0.68, 0.72), day_f)
-	_env.ambient_light_energy = lerpf(0.28, 0.74, day_f)
-	_sun.light_energy = lerpf(0.28, 1.62, day_f)
-	_sun.light_color = Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.84, 0.64), twilight_w * 0.65).lerp(Color(1.0, 0.95, 0.86), clampf(day_f * 1.15 - 0.15, 0.0, 1.0))
+	_env.fog_light_color = sky_hor.lerp(Color(0.84, 0.88, 0.94), wx_flash * 0.28)
+	_env.fog_density = wx_fog_density
+	_env.ambient_light_color = Color(0.32, 0.40, 0.52).lerp(Color(0.64, 0.68, 0.72), day_f).lerp(Color(0.54, 0.58, 0.62), wx_desat * 0.45)
+	_env.ambient_light_energy = maxf(lerpf(0.28, 0.74, day_f) * wx_amb_mul, 0.24) + wx_flash * 0.22
+	_sun.light_energy = lerpf(0.28, 1.62, day_f) * wx_sun_dim + wx_flash * 0.55
+	_sun.light_color = Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.84, 0.64), twilight_w * 0.65).lerp(Color(1.0, 0.95, 0.86), clampf(day_f * 1.15 - 0.15, 0.0, 1.0)).lerp(Color(0.80, 0.84, 0.90), wx_desat * 0.40)
 	_player_char.set_day_factor(day_f)
 
 	var total_minutes: int = int(progress * 1440.0) % 1440
@@ -1296,7 +1362,8 @@ func _apply_day_night(progress: float) -> void:
 		phase_str = "Day"
 	elif progress >= 0.72 and progress < 0.84:
 		phase_str = "Dusk"
-	_hud.set_clock("Day %d · %02d:%02d · %s" % [_day_number, hh, mm, phase_str])
+	var wx_str: String = _weather.get_state_name().capitalize() if _weather != null else "Clear"
+	_hud.set_clock("Day %d · %02d:%02d · %s · %s" % [_day_number, hh, mm, phase_str, wx_str])
 
 func _start_benchmark() -> void:
 	_telemetry.start_benchmark()
@@ -1374,6 +1441,7 @@ func _build_scene_config() -> Dictionary:
 		"in_vehicle": _in_vehicle,
 		"car_speed_kmh": _car.get_speed_kmh() if _car != null else 0.0,
 		"car_surface": _car.surface_type if _car != null else "none",
+		"weather": _weather.get_stats() if _weather != null else {},
 		"debug_diagnostics": _build_debug_diagnostics()
 	}
 
@@ -1381,6 +1449,7 @@ func _build_debug_diagnostics() -> Dictionary:
 	var town_ok: bool = bool(_town_info.get("instantiated", false)) and int(_town_info.get("total_buildings", 0)) >= 5
 	var car_ok: bool = _car != null and _car.is_visual_ready()
 	var map_ok: bool = _hud != null and _hud.minimap != null and _hud.minimap.is_initialized
+	var wx_stats: Dictionary = _weather.get_stats() if _weather != null else {}
 	return {
 		"active_scene": get_tree().current_scene.scene_file_path if get_tree().current_scene != null else "res://scenes/main.tscn",
 		"town_instantiated": town_ok,
@@ -1399,7 +1468,12 @@ func _build_debug_diagnostics() -> Dictionary:
 		"e4_water_ok": bool(_e4_info.get("water_ok", false)),
 		"e4_ind_buildings": int(_e4_info.get("industrial_buildings", 0)),
 		"e4_farm_buildings": int(_e4_info.get("farm_buildings", 0)),
-		"e4_bridges": int(_e4_info.get("bridges", 0))
+		"e4_bridges": int(_e4_info.get("bridges", 0)),
+		"wx_state": str(wx_stats.get("state", "CLEAR")),
+		"wx_auto": bool(wx_stats.get("auto_cycle", true)),
+		"wx_rain_particles": int(wx_stats.get("rain_particles", 0)),
+		"wx_sheltered": bool(wx_stats.get("sheltered", false)),
+		"wx_wetness": float(wx_stats.get("wetness", 0.0))
 	}
 
 func _export_json() -> void:
@@ -1417,19 +1491,32 @@ func _process(raw_delta: float) -> void:
 	var objs_now: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
 	var draws_now: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 	var car_kmh: float = _car.get_speed_kmh() if _car != null else 0.0
-	var bench_evt: String = _telemetry.record_frame(frame_ms, raw_delta, _last_horiz_speed > 0.25, objs_now, draws_now, _current_zone, _lod_visible_trees, _in_vehicle, car_kmh)
+	var wx_name_now: String = _weather.get_state_name() if _weather != null else "CLEAR"
+	var bench_evt: String = _telemetry.record_frame(frame_ms, raw_delta, _last_horiz_speed > 0.25, objs_now, draws_now, _current_zone, _lod_visible_trees, _in_vehicle, car_kmh, wx_name_now)
 	if bench_evt == "recording_started":
 		_hud.show_toast("Recording 5m benchmark now...", 3.0)
 	elif bench_evt == "recording_done":
 		_hud.show_toast("Benchmark done — tap JSON to export", 4.0)
 
-	# Throttled day/night cycle update (~10 Hz to avoid per-frame uniform churn)
+	# Step E5 dynamic weather system & crossfaded ambience
+	if _weather != null:
+		var focus_wx: Vector3 = _car.position if (_in_vehicle and _car != null) else _player.position
+		_weather.step(delta, focus_wx, _current_zone, _in_vehicle, _last_day_f, _last_twilight_w)
+		_weather_car_timer += delta
+		if _weather_car_timer >= 0.1:
+			_weather_car_timer = 0.0
+			if _car != null:
+				_car.apply_weather(_weather.wetness, _weather.rain_intensity)
+
+	# Throttled day/night + weather lighting update (~10 Hz to avoid per-frame uniform churn)
+	var need_sky_tick: bool = _cycle_enabled or (_weather != null and (_weather.is_transitioning() or _weather.thunder_flash > 0.005))
 	if _cycle_enabled:
 		var next_p: float = _day_progress + delta / CYCLE_DURATION
 		if next_p >= 1.0:
 			_day_number += 1
 			next_p = fposmod(next_p, 1.0)
 		_day_progress = next_p
+	if need_sky_tick:
 		_sky_update_timer += delta
 		if _sky_update_timer >= 0.1:
 			_sky_update_timer = 0.0
@@ -1642,7 +1729,10 @@ func _process(raw_delta: float) -> void:
 		var mode_str: String = ("CAR %.0fkm/h %s" % [car_kmh, "CAB" if _vehicle_cam_mode == 1 else "CHS"]) if _in_vehicle else ("%s %.1fm/s" % [_player_char.current_state_name(), _last_horiz_speed])
 		var dbg: Dictionary = _build_debug_diagnostics()
 		var car_pt_s: String = ("(%.1f,%.1f,%.1f)" % [_car.position.x, _car.position.y, _car.position.z]) if _car != null else "NONE"
-		var text: String = "FPS: %.1f (1%%: %.1f) · %.1fms · %s\nP50/95/99: %.1f / %.1f / %.1f ms\nDraws:%d Objs:%d Mem:%.0fM VRAM:%.0fM\nTrees:%d (L%d/%d/%d) · %s · %s\nScene: %s\nTown:%s(%db/%dm) Car:%s %s\nE4: Ind:%d Frm:%d Brdg:%d Riv:%s\nPlr:(%.1f,%.1f,%.1f) Map:%s(%d/%.2fms)\n%s · Res%.0f%% · Shd:%s" % [
+		var wx_stats_hud: Dictionary = _weather.get_stats() if _weather != null else {}
+		if _weather != null:
+			_hud.set_weather_label(_weather.get_short_label(), _weather.auto_cycle)
+		var text: String = "FPS: %.1f (1%%: %.1f) · %.1fms · %s\nP50/95/99: %.1f / %.1f / %.1f ms\nDraws:%d Objs:%d Mem:%.0fM VRAM:%.0fM\nTrees:%d (L%d/%d/%d) · %s · %s\nScene: %s\nTown:%s(%db/%dm) Car:%s %s\nE4: Ind:%d Frm:%d Brdg:%d Riv:%s\nWx:%s Wet:%.0f%% Rain:%d %s\nPlr:(%.1f,%.1f,%.1f) Map:%s(%d/%.2fms)\n%s · Res%.0f%% · Shd:%s" % [
 			float(stats["avg_fps"]), float(stats["low_1pct_fps"]), frame_ms, ("CAR" if _in_vehicle else ("FP" if _is_first_person else "TP")),
 			float(stats["p50_ms"]), float(stats["p95_ms"]), float(stats["p99_ms"]),
 			draws, objs, mem_mib, vram_mib,
@@ -1651,6 +1741,7 @@ func _process(raw_delta: float) -> void:
 			"YES" if bool(dbg["town_instantiated"]) else "NO", int(dbg["town_buildings"]), int(dbg["town_meshes"]),
 			"YES" if bool(dbg["vehicle_instantiated"]) else "NO", car_pt_s,
 			int(dbg["e4_ind_buildings"]), int(dbg["e4_farm_buildings"]), int(dbg["e4_bridges"]), "OK" if bool(dbg["e4_water_ok"]) else "NO",
+			str(wx_stats_hud.get("state", "CLEAR")), float(wx_stats_hud.get("wetness", 0.0)) * 100.0, int(wx_stats_hud.get("rain_particles", 0)), ("IN" if bool(wx_stats_hud.get("sheltered", false)) else "OUT"),
 			_player.position.x, _player.position.y, _player.position.z,
 			"YES" if bool(dbg["minimap_initialized"]) else "NO", int(dbg["minimap_markers"]), float(dbg["minimap_draw_usec"]) / 1000.0,
 			str(p["name"]), float(p["scale"]) * 100.0, sh_txt

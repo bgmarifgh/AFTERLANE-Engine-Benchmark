@@ -1,12 +1,13 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_disabled;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
 
-// AFTERLANE E1 — Lightweight GL Compatibility / OpenGL ES 3.0 Terrain Splat Shader
+// AFTERLANE E1/E5 — Lightweight GL Compatibility / OpenGL ES 3.0 Terrain Splat Shader
 // Blends 5 CC0 Poly Haven albedos + 2 detail normals using vertex color weights:
 //   COLOR.r = worn rural dirt-and-gravel road (dual tire ruts, dusty center crown, gravel shoulders)
 //   COLOR.g = worn dirt trail & shelter clearing pad
 //   COLOR.b = woodland forest floor (leaf litter & loam)
 //   COLOR.a = steep slope / ridge rock exposure
+// E5 adds procedural wetness, darkened wet roads/dirt, subtle puddles & rain ripples (0 extra samplers).
 // Total fragment texture samplers: 7 (well under ES 3.0's 16-unit guarantee).
 
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;
@@ -19,6 +20,8 @@ uniform sampler2D road_normal_tex : hint_normal, filter_linear_mipmap, repeat_en
 
 uniform float road_center_z = 14.0;
 uniform float road_half_width = 3.2;
+uniform float wetness = 0.0;
+uniform float rain_intensity = 0.0;
 
 varying vec3 v_world_pos;
 
@@ -83,7 +86,8 @@ void fragment() {
 	c_road = mix(c_road, c_rock * vec3(0.95, 0.92, 0.86), 0.22 * macro_b);
 
 	// Dual worn vehicle tire wheel-ruts (darker, slightly more compacted earth at +/- 1.05 m)
-	float rut = exp(-pow((dz - 1.05) / 0.42, 2.0));
+	float rut_d = (dz - 1.05) / 0.42;
+	float rut = exp(-(rut_d * rut_d));
 	c_road = mix(c_road, c_dirt * 0.68, rut * (0.58 + 0.20 * macro_a));
 
 	// Subtle overgrown center crown ridge along disused middle strip
@@ -101,14 +105,43 @@ void fragment() {
 	col = mix(col, c_road, smoothstep(0.05, 0.86, w_road));
 
 	// Apply subtle large-scale variation so the 256 m clearing & ridges never look tiled
-	ALBEDO = col * mix(macro_tone, 1.0, w_road * 0.35);
+	col *= mix(macro_tone, 1.0, w_road * 0.35);
 
-	// Blend ground normal and compacted gravel-aggregate normal
+	// E5: Wetness darkening & subtle procedural puddles in road ruts, dirt & flat low ground (0 extra samplers)
+	float wet = clamp(wetness, 0.0, 1.0);
+	float puddle_n = vnoise(wp * 0.24 + vec2(3.1, 7.9));
+	float flat_bias = 1.0 - smoothstep(0.15, 0.55, w_rock);
+	float rut_puddle = smoothstep(0.42, 0.74, puddle_n + rut * w_road * 0.38);
+	float dirt_puddle = smoothstep(0.62, 0.84, puddle_n) * clamp(w_dirt + w_road * 0.8, 0.0, 1.0);
+	float puddle_mask = max(rut_puddle * smoothstep(0.2, 0.8, w_road), dirt_puddle) * flat_bias * smoothstep(0.18, 0.88, wet);
+
+	// Damp surfaces darken naturally; puddles shift slightly cool sky-tinted
+	float absorb = mix(0.84, 0.62, clamp(w_road + w_dirt * 0.85 + w_rock * 0.6, 0.0, 1.0));
+	col *= mix(1.0, absorb, wet);
+	col = mix(col, col * 0.72 + vec3(0.05, 0.06, 0.08), puddle_mask * 0.65);
+
+	ALBEDO = col;
+
+	// Blend ground normal and compacted gravel-aggregate normal; flatten inside puddles with subtle raindrop rings
 	vec3 n_ground = texture(grass_normal_tex, uv_ground).rgb;
 	vec3 n_road = texture(road_normal_tex, uv_road).rgb;
-	NORMAL_MAP = mix(n_ground, n_road, w_road * 0.75);
-	NORMAL_MAP_DEPTH = mix(0.62, 0.72, w_road);
+	vec3 n_blend = mix(n_ground, n_road, w_road * 0.75);
+	float ripple_ring = 0.0;
+	if (rain_intensity > 0.05 && puddle_mask > 0.15) {
+		vec2 cell = floor(wp * 1.45);
+		vec2 local = fract(wp * 1.45) - 0.5;
+		float h = hash21(cell);
+		float phase = fract(TIME * 1.6 + h);
+		float d = length(local);
+		ripple_ring = sin((d - phase * 0.45) * 42.0) * (1.0 - phase) * (1.0 - smoothstep(0.0, 0.48, d));
+	}
+	n_blend = mix(n_blend, vec3(0.5 + ripple_ring * 0.16, 0.5 + ripple_ring * 0.16, 1.0), puddle_mask * 0.85);
+	NORMAL_MAP = n_blend;
+	NORMAL_MAP_DEPTH = mix(mix(0.62, 0.72, w_road), 0.35, puddle_mask * 0.75);
 
-	ROUGHNESS = mix(0.95, 0.90, rut * w_road);
+	float dry_rough = mix(0.95, 0.90, rut * w_road);
+	float wet_rough = mix(dry_rough, mix(0.46, 0.30, w_road + w_rock * 0.4), wet);
+	ROUGHNESS = mix(wet_rough, 0.08, puddle_mask);
+	SPECULAR = mix(0.0, mix(0.28, 0.62, max(w_road * 0.6, puddle_mask)), wet);
 	METALLIC = 0.0;
 }

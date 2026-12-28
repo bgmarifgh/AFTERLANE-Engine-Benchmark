@@ -98,6 +98,53 @@ static func make_foliage_material(albedo_file: String, scissor_threshold: float 
 	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	return mat
 
+static func make_wind_foliage_material(
+	albedo_file: String,
+	scissor_threshold: float = 0.42,
+	sway_amp: float = 0.14,
+	ref_height: float = 4.0
+) -> Material:
+	var sh_path := "res://shaders/foliage_wind_e5.gdshader"
+	if not ResourceLoader.exists(sh_path):
+		return make_foliage_material(albedo_file, scissor_threshold)
+	var mat := ShaderMaterial.new()
+	mat.shader = ResourceLoader.load(sh_path) as Shader
+	var tex := load_tex(albedo_file)
+	if tex != null:
+		mat.set_shader_parameter("albedo_tex", tex)
+	mat.set_shader_parameter("alpha_scissor_threshold", scissor_threshold)
+	mat.set_shader_parameter("sway_amp", sway_amp)
+	mat.set_shader_parameter("ref_height", ref_height)
+	mat.set_shader_parameter("use_scissor", 1.0)
+	return mat
+
+static func make_wind_bark_material(
+	albedo_file: String,
+	normal_file: String,
+	tint: Color = Color.WHITE,
+	normal_scale: float = 0.90,
+	sway_amp: float = 0.14,
+	ref_height: float = 6.5
+) -> Material:
+	var sh_path := "res://shaders/bark_wind_e5.gdshader"
+	if not ResourceLoader.exists(sh_path):
+		var fallback := make_pbr_material(albedo_file, normal_file, 0.94, 1.0, normal_scale)
+		fallback.albedo_color = tint
+		return fallback
+	var mat := ShaderMaterial.new()
+	mat.shader = ResourceLoader.load(sh_path) as Shader
+	var a_tex := load_tex(albedo_file)
+	if a_tex != null:
+		mat.set_shader_parameter("albedo_tex", a_tex)
+	var n_tex := load_tex(normal_file)
+	if n_tex != null:
+		mat.set_shader_parameter("normal_tex", n_tex)
+	mat.set_shader_parameter("normal_scale", normal_scale)
+	mat.set_shader_parameter("tint_color", tint)
+	mat.set_shader_parameter("sway_amp", sway_amp)
+	mat.set_shader_parameter("ref_height", ref_height)
+	return mat
+
 static func _add_tri_uv(
 	st: SurfaceTool,
 	a: Vector3, ua: Vector2,

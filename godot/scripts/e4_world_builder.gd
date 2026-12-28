@@ -169,7 +169,8 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	var st_cable := SurfaceTool.new(); st_cable.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	# 1. River & Irrigation Ditch Water Surface (0-sampler shader, 1 draw call!)
-	var water_ok: bool = _build_water_surface(root)
+	var water_mat: Material = _build_water_surface(root)
+	var water_ok: bool = water_mat != null
 
 	# 2. Bridges (Main drivable concrete, Pedestrian timber footbridge, Farm drivable timber bridge + Ditch culvert)
 	_build_bridges(layout, st_conc, st_asph, st_metal, st_wood)
@@ -197,7 +198,9 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	meshes_created += _add_committed(root, "E4UtilityCables", st_cable, mat_cable, false, false, 115.0)
 
 	# 5. MultiMesh riverbank boulders & reclaiming reeds/weeds (visibility-capped for Adreno 612!)
-	var bank_nodes: Array[MultiMeshInstance3D] = _build_river_banks_and_weeds(root, layout, rock_tex)
+	var bank_info: Dictionary = _build_river_banks_and_weeds(root, layout, rock_tex)
+	var bank_nodes: Array = bank_info["nodes"]
+	var weed_wind_mat: Material = bank_info["weed_mat"]
 
 	# 6. Crisp procedural weathered signs (0 external PNG bloat)
 	_add_proc_sign(root, "SignWestgate", "WESTGATE DEPOT", Vector3(-60.8, WorldLayout.sample_height(-60.8, 6.5) + 1.85, 6.5), Vector2(3.6, 1.0), 0.0, Color(0.18, 0.24, 0.26), Color(0.92, 0.80, 0.36))
@@ -209,18 +212,26 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 		"instantiated": meshes_created >= 8 and water_ok,
 		"meshes_created": meshes_created,
 		"water_ok": water_ok,
+		"water_mat": water_mat,
 		"industrial_buildings": ind_count,
 		"farm_buildings": farm_count,
 		"bridges": 3,
 		"bank_detail_nodes": bank_nodes,
-		"total_e4_buildings": ind_count + farm_count
+		"total_e4_buildings": ind_count + farm_count,
+		"wind_foliage_mats": [weed_wind_mat] if weed_wind_mat is ShaderMaterial else [],
+		"wet_mats": [
+			{"mat": mat_asph, "wet_rough": 0.24, "darken": 0.64},
+			{"mat": mat_conc, "wet_rough": 0.36, "darken": 0.72},
+			{"mat": mat_metal, "wet_rough": 0.28, "darken": 0.76},
+			{"mat": mat_side, "wet_rough": 0.44, "darken": 0.78}
+		]
 	}
 
-static func _build_water_surface(root: Node3D) -> bool:
+static func _build_water_surface(root: Node3D) -> Material:
 	var sh_path := "res://shaders/water_e4.gdshader"
 	if not ResourceLoader.exists(sh_path):
 		push_warning("E4WorldBuilder: missing water_e4.gdshader")
-		return false
+		return null
 	var mat := ShaderMaterial.new()
 	mat.shader = ResourceLoader.load(sh_path) as Shader
 
@@ -279,7 +290,7 @@ static func _build_water_surface(root: Node3D) -> bool:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 0.0
 	root.add_child(mi)
-	return mi.mesh != null
+	return mat if mi.mesh != null else null
 
 static func _build_bridges(
 	layout: WorldLayout,
@@ -793,7 +804,7 @@ static func _add_tractor(layout: WorldLayout, st_paint: SurfaceTool, st_metal: S
 		_add_box(st_paint, xf, Vector3(sx * 0.86, 0.36, -1.05), Vector3(0.26, 0.72, 0.72), tire_c, 1.0) # Small front wheels
 	layout.add_prop_collider(pos.x, pos.z, 1.35)
 
-static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock_tex: Texture2D) -> Array[MultiMeshInstance3D]:
+static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock_tex: Texture2D) -> Dictionary:
 	var rng := SeededRng.new(WorldLayout.WORLD_SEED + 404)
 	var nodes: Array[MultiMeshInstance3D] = []
 
@@ -842,7 +853,7 @@ static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock
 		var n := b * Vector3.BACK
 		MeshFactory._add_tri_uv(weed_st, tl, Vector2(0, 0), tr, Vector2(1, 0), br, Vector2(1, 1), n, Color(0.52, 0.56, 0.34))
 		MeshFactory._add_tri_uv(weed_st, tl, Vector2(0, 0), br, Vector2(1, 1), bl, Vector2(0, 1), n, Color(0.52, 0.56, 0.34))
-	var weed_mat := MeshFactory.make_foliage_material("foliage_grass.png", 0.38)
+	var weed_mat: Material = MeshFactory.make_wind_foliage_material("foliage_grass.png", 0.38, 0.16, 0.96)
 	var weed_mm := MultiMesh.new()
 	weed_mm.transform_format = MultiMesh.TRANSFORM_3D
 	weed_mm.mesh = weed_st.commit()
@@ -890,7 +901,7 @@ static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock
 	root.add_child(w_mmi)
 	nodes.append(w_mmi)
 
-	return nodes
+	return {"nodes": nodes, "weed_mat": weed_mat}
 
 static func _make_sign_texture(label: String, bg: Color, fg: Color) -> ImageTexture:
 	var w: int = 192; var h: int = 48

@@ -1,15 +1,15 @@
 ; Engine configuration file.
-; AFTERLANE — v0.8.0-e4 Environment Phase E4: Industrial Zone, Farms, River & Bridges (Godot 4.4.1, GL Compatibility)
+; AFTERLANE — v0.9.0-e5 Environment Phase E5: Dynamic Weather & Environmental Atmosphere (Godot 4.4.1, GL Compatibility)
 ; Target: Redmi Note 7 Pro (Snapdragon 675 / Adreno 612 / Android 10 / ARM64)
-; NOTE: Single 256m active sector (0,0) of 2km x 2km target; E4 physical-device validation pending.
+; NOTE: Single 256m active sector (0,0) of 2km x 2km target; E5 physical-device validation pending.
 
 config_version=5
 
 [application]
 
 config/name="AFTERLANE"
-config/description="AFTERLANE v0.8.0-e4 — Westgate Depot industrial zone, Oakridge Farms, Millbrook Creek river with 3 bridges, connected roads, and updated survival minimap."
-config/version="0.8.0-e4"
+config/description="AFTERLANE v0.9.0-e5 — Dynamic weather (Clear, Cloudy, Rain, Fog), GPU rain & clouds, wet surfaces, vegetation wind sway, distant thunder, and sheltered spatial ambience."
+config/version="0.9.0-e5"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"

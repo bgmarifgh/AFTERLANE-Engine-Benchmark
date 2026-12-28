@@ -493,6 +493,34 @@ Inspection of `main.gd`, `world_layout.gd`, `town_builder.gd`, `drivable_car.gd`
   6. Verify minimap shows river, ditch, 3 bridges, depot, 4 crop field tones, and building footprints during zoom (`-`/`+`), `N`/`H` rotation, and `×`/`Map` collapse.
   7. Check `Qual: Low / Bal / High` presets (`E4ReedsAndWeeds` hides on `Low`), toggle `Perf`, and export `JSON` to record real Adreno 612 metrics across `town`, `industrial`, `farm`, and `river`.
 
+---
+
+## 15. v0.9.0-e5 — Environment Phase E5 (Dynamic Weather & Environmental Atmosphere)
+
+### Scope & Preserved Systems
+- Extends active sector `(0, 0)` (`256 m × 256 m`, seed `133742`) without starting E6 or modifying `survivor.glb`, v0.4.1 21-state idle, touch controls, `Bag`, campfire, minimap (no fake weather markers), E1 terrain/shelter, E2 wilderness (`760` trees), E3 *Millbrook Crossing* + car, E4 *Westgate Depot* / *Oakridge Farms* / *Millbrook Creek* / `3` bridges, or the `120 s` day/night cycle.
+
+### Weather Architecture & 4 States (`godot/scripts/weather_controller.gd`)
+| State | Cloud Cover | Wind | Sun Dim | Ambient Mul | Fog (`Low / Bal / High`) | Rain Streaks (`Low / Bal / High`) |
+|---|---:|---:|---:|---:|---|---|
+| `CLEAR` | `0.14` | `0.22` | `1.00` | `1.00` | `0.0056 / 0.0046 / 0.0040` (`~179–250 m`) | `0` (hidden) |
+| `CLOUDY` | `0.80` | `0.56` | `0.56` | `0.92` | `0.0109 / 0.0104 / 0.0100` (`~92–100 m`) | `0` (hidden) |
+| `RAIN` | `0.92` | `0.78` | `0.46` | `0.88` | `0.0148 / 0.0147 / 0.0145` (`~67–69 m`) | `140 / 260 / 380` (1 draw call) |
+| `FOG` | `0.58` | `0.18` | `0.52` | `0.96` | `0.0276 / 0.0286 / 0.0290` (`~34–36 m`) | `0` (hidden) |
+
+- **Transitions & Controls:** Smoothstep blending (`14.0 s` auto-cycle, `4.5 s` manual test cycle via top-right `Wx:` button or key `T`; auto-cycle toggle via key `Y`). Wetness ramps `0→90%` in `~16.3 s` during rain and dries `100→10%` in `~33.4 s` during daylight. Uniforms pushed at `~12 Hz`; audio updated at `10 Hz`.
+- **Day/Night Compatibility:** Weather outputs multiplicative/desaturation modifiers applied cleanly inside `_apply_day_night()` so dawn/day/dusk/night remain intact and night rain never turns pitch black (`ambient_light_energy >= 0.24`). Lighting refreshes even while `Sky:OFF` during weather transitions or thunder flashes.
+- **Shaders (0 extra texture samplers):** `clouds_e5.gdshader` (0 samplers), `rain_e5.gdshader` (0 samplers, GPU-wrapped `MultiMesh`), `foliage_wind_e5.gdshader` (1 reused sampler) & `bark_wind_e5.gdshader` (2 reused samplers, matched phase/bend so canopies stay attached to trunks; wind distance-faded `55/82/105 m`), `terrain_e1.gdshader` (7 samplers unchanged; wetness-masked `SPECULAR` so dry terrain stays matte Lambert; rut/dirt puddles + raindrop rings), `water_e4.gdshader` (0 samplers; wind chop + raindrop rings).
+- **Adreno 612 GLES3 Safety Fixes:** Fixed inverted `smoothstep` edge orders and `pow(0, 0.65)` in `rain_e5.gdshader`, and replaced `pow((dz - 1.05) / 0.42, 2.0)` with `rut_d * rut_d` in `terrain_e1.gdshader`.
+- **Vehicle & Shelter Integration:** `drivable_car.gd` darkens/glosses exterior (`roughness 0.62→0.16`) with subtle physically justified wet grip (`×0.86` asphalt / `×0.88` off-road, braking `×0.90`). Shelter detection covers E1 shelter, all enterable `buildings_meta` interiors, and `in_vehicle` (dimming rain streaks and crossfading outdoor rain ↔ roof rain).
+- **Audio Assets (`godot/assets/audio/`, CC0 / original procedural Python synthesis):** 7 new `22,050 Hz` 16-bit mono WAVs (`990.8 KB` total; `1,077.0 KB` across all 9 WAVs incl. E3 car loops: `ambience_wind_light`, `ambience_wind_strong`, `ambience_rain`, `ambience_rain_roof`, `ambience_forest`, `ambience_town_ind`, and `thunder_distant` one-shot). Documented in `godot/assets/audio/ATTRIBUTION.md`.
+
+### Performance Status & Known Limitations
+- **Per-weather FPS / VRAM (Redmi Note 7 Pro):** **NOT tested** — Godot `4.4.1` is NOT installed locally, no screenshots or local APK exist, and **`v0.9.0-e5` has NOT been built in GitHub Actions or physically tested on a Redmi Note 7 Pro yet.** Use the new `weather_states` (`clear`, `cloudy`, `rain`, `fog`) fields in exported JSON telemetry to measure real Adreno 612 deltas.
+- **Known Limitations:** Rain streaks are GPU-wrapped around focus position without screen-space drop collision or planar puddle reflections (intentional mobile budget choice); thunder flashes are soft global ambient/sun pulses without directional lightning bolts; audio loops are procedural synth textures rather than field recordings.
+- **Device Test Checklist:** Build `Actions → Build Godot 4 Android Debug APK` (`versionCode 11`, `0.9.0-e5`), test `Wx:` button cycling through `CLEAR → CLOUDY → RAIN → FOG` in both Day and Night (`Sky:ON`/`OFF`), confirm wet ground/puddles/car sheen/subtle wet braking & steering, walk inside shelter/`House A`/`Factory_Hall`/`Barn_Main` and enter car to verify rain attenuation & roof-rain crossfade, listen for distant thunder & zone ambience shifts (forest vs town/industrial), switch `Qual: Low / Bal / High`, verify minimap has zero fake weather markers, and export `JSON` for per-weather profiling.
+
+
 
 
 

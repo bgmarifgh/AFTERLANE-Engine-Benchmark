@@ -18,6 +18,7 @@ signal exit_vehicle_pressed
 signal vehicle_cam_pressed
 signal toggle_headlights_pressed
 signal recover_vehicle_pressed
+signal weather_cycle_pressed
 
 var move_vector: Vector2 = Vector2.ZERO
 var sprint_active: bool = false
@@ -79,6 +80,7 @@ var _sprint_btn: Button
 var _interact_btn: Button
 var _interact_style: StyleBoxFlat
 var _cycle_btn: Button
+var _wx_btn: Button
 var _qual_btn: Button
 var _bench_btn: Button
 
@@ -213,7 +215,7 @@ func _build_ui() -> void:
 	_metrics_panel.add_child(mbox)
 
 	var mtitle := Label.new()
-	mtitle.text = "AFTERLANE v0.8.0-e4 · GODOT 4.4.1 (GL Compat)"
+	mtitle.text = "AFTERLANE v0.9.0-e5 · GODOT 4.4.1 (GL Compat)"
 	mtitle.add_theme_font_size_override("font_size", 11)
 	mtitle.modulate = Color(0.95, 0.72, 0.30)
 	mbox.add_child(mtitle)
@@ -251,8 +253,8 @@ func _build_ui() -> void:
 	# --- Top-center: Clock + Toast ---
 	var clock_panel := PanelContainer.new()
 	clock_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	clock_panel.offset_left = -96
-	clock_panel.offset_right = 96
+	clock_panel.offset_left = -126
+	clock_panel.offset_right = 126
 	clock_panel.offset_top = 12
 	clock_panel.offset_bottom = 44
 	clock_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -306,6 +308,10 @@ func _build_ui() -> void:
 	_cycle_btn = _make_button("Sky:ON", Vector2(66, 48))
 	_register_button(_cycle_btn, func(): toggle_cycle_pressed.emit(), "sky")
 	top_bar.add_child(_cycle_btn)
+
+	_wx_btn = _make_button("Wx:Clr", Vector2(72, 48))
+	_register_button(_wx_btn, func(): weather_cycle_pressed.emit(), "weather")
+	top_bar.add_child(_wx_btn)
 
 	var perf_btn := _make_button("Perf", Vector2(52, 48))
 	_register_button(perf_btn, _toggle_perf_panel, "perf")
@@ -815,6 +821,10 @@ func update_speedometer(kmh: float, gear: String, surface: String, rpm: float) -
 
 func set_cycle_enabled(enabled: bool) -> void:
 	_cycle_btn.text = "Sky:ON" if enabled else "Sky:OFF"
+
+func set_weather_label(short_label: String, auto_on: bool) -> void:
+	if _wx_btn != null:
+		_wx_btn.text = "Wx:" + short_label + ("" if auto_on else "*")
 
 func set_quality_label(preset_name: String) -> void:
 	_qual_btn.text = "Qual:" + preset_name

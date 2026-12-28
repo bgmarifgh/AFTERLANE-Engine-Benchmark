@@ -46,7 +46,7 @@ See [`shared-assets/README.md`](shared-assets/README.md) for the exact parity sp
 
 | Candidate | Scaffolded | Local Build Verified | Physical Redmi Note 7 Pro Test |
 |---|---|---|---|
-| **Godot 4 (`godot/`)** | Yes (**v0.8.0-e4**, E4: industrial zone, farms, river, 3 bridges, connected roads & updated minimap) | **CI Ready** — Godot not installed in container; build via GitHub Actions | v0.2: `43.8 FPS`; v0.3: `17.5–29.3 FPS` (screenshots); **v0.8.0-e4 NOT TESTED** |
+| **Godot 4 (`godot/`)** | Yes (**v0.9.0-e5**, E5: dynamic weather, GPU rain/clouds, wind sway, wet surfaces, thunder & ambient audio) | **CI Ready** — Godot not installed in container; build via GitHub Actions | v0.2: `43.8 FPS`; v0.3: `17.5–29.3 FPS` (screenshots); **v0.9.0-e5 NOT TESTED** |
 | **Three.js (`threejs/`)** | Yes | **PASS** (`tsc --noEmit` + `vite build`, `dist/` = `551 KB` / `~144 kB` gzip main JS) | **NOT TESTED** |
 | **Babylon.js (`babylonjs/`)** | Yes | **PASS** (`tsc --noEmit` + `vite build`, `dist/` = `1.8 MB` total w/ shader chunks) | **NOT TESTED** |
 
