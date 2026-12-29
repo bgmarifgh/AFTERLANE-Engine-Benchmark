@@ -198,3 +198,25 @@ No engine has been selected as the winner for AFTERLANE. This log exists strictl
   - **1970 Charger R/T (`drivable_car.gd`):** Jet-black metallic clearcoat, exposed chrome Roots supercharger blower with snout/pulleys/belt and crimson butterfly bug-catcher scoop, blackout hideaway grille, full-width R/T horizontal taillights, `R/T` fender badges, chrome beltline molding, and wider `0.33 m` rear drag tires while preserving seated headroom (`DRIVER_SEAT_LOCAL`, `HEADLINER_Y`, `ROOF_OUTER_Y` untouched).
   - **HUD, Minimap & Profiler (`hud_widgets.gd`, `survival_hud.gd`, `minimap.gd`, `telemetry.gd`):** Added top-center `CompassStrip`, `Bloom:ON/OFF`, `Refl:ON/OFF`, and `HUD:85%/100%/115%` toggles inside `⚙`, district boundary outlines/labels (`MILLBROOK`, `WESTGATE`, `OAKRIDGE`) on the minimap, and 8 benchmark scenario accumulators + audio/MultiMesh/triangle metrics in `telemetry.gd`.
 - **Honest Limitations:** No Godot binary, Android emulator, or GitHub push credentials exist in this container. Static Python checks only — NOT built in GitHub Actions, no screenshots captured, and NOT tested on a physical Redmi Note 7 Pro.
+
+## Entry 016 — Major Graphics Engine & Visual Quality Upgrade (`GRAPHICS OVERHAUL 01`)
+- **Date:** 2026-12-29
+- **Scope:** Strictly graphics & rendering quality upgrade on Godot `4.4.1-stable` (`gl_compatibility` / OpenGL ES 3.0). Vehicle (`drivable_car.gd`, `muscle_car_mesh.gd`), HUD (`survival_hud.gd`, `hud_widgets.gd`, `minimap.gd`), and audio (`audio_manager.gd`) left untouched.
+- **Implemented:**
+  - **Derived PBR Normal & ORM Maps (10 textures, 256×256 seamless):** `brick_normal.jpg`, `brick_orm.png`, `siding_normal.jpg`, `siding_orm.png`, `concrete_orm.png`, `rust_roof_orm.png`, `wood_orm.png`, `bark_orm.png`, `rock_normal.jpg`, `rock_orm.png` — wired into `town_builder.gd`, `e4_world_builder.gd`, `mesh_factory.gd`, `main.gd` (`boulder_01_lod1` + riverbank boulders), `bark_wind_e5.gdshader`, and `sector_manager.gd`. Preserved `SPECULAR_SCHLICK_GGX` on ORM/metallic materials even when dry (`weather_controller.gd`).
+  - **Architectural Trim Sheet (512×512, 8 horizontal bands w/ normal & ORM):** `arch_trim_{albedo,normal,orm}.png` UV-mapped via `_add_trim_box()` onto Millbrook curb lips, cornices, roof fascias, window/door frames, garage hazard sills, Westgate steel I-beams, pipe collars, loading dock bumpers, and Red Barn cornice.
+  - **Props Texture Atlas (512×512, 2×2 quadrants w/ 16 px bleed gutters + normal & ORM):** `env_props_atlas_{albedo,normal,orm}.png` UV-mapped via `_add_atlas_box()` onto wooden crates, corrugated metal dumpsters & shipping containers, chipped concrete jersey barriers, and electrical utility cabinets.
+  - **Shaders & Atmosphere (ES 3.0 safe):**
+    - `water_e4.gdshader` (0 samplers): Schlick Fresnel sky-horizon reflection, sunlit wave specular glint, and animated shallow caustic shimmer.
+    - `foliage_wind_e5.gdshader` (1 sampler): vertical crown AO gradient and backlit sun-translucency driven by live `sun_dir` & `sun_color`.
+    - `bark_wind_e5.gdshader` (3 samplers): `bark_orm.png` furrow AO/roughness + subtle mossy root-base darkening.
+    - `terrain_e1.gdshader` (7 samplers): Fresnel sky-horizon reflection tint on wet road puddles.
+    - Added lightweight additive volumetric-style skylight & clearing sun-shaft quads (gated by `day_f`, `sun_dim`, and `QUALITY_PRESETS["light_shafts"]`, OFF on `Low`).
+  - **Lighting, Reflections & Grading (`main.gd`, `town_builder.gd`, `e4_world_builder.gd`):** Added secondary static `WestgateReflectionProbe` (`UPDATE_ONCE`, toggled with `Refl`), warm shadowless interior fill lights in House A, House B, and Red Barn (joining Grocery Shop and Factory Hall), `GI_MODE_STATIC` flags on committed static buildings/landmarks, and refined 6-mood color grading.
+  - **Outer Sector Instancing & Culling (`sector_manager.gd`):** Textured `_ruin_mat` with shared `concrete_{albedo,normal,orm}`, added deterministic `NEAR`-sector `MultiMeshInstance3D` undergrowth bushes (`BushesMM`), and added tight `custom_aabb` + `visibility_range_end` across sector MultiMeshes.
+  - **Resource & Mesh Quantization Audit:** Verified zero unused audio/character/environment assets in `godot/assets/` (all GLBs & textures are referenced directly or via `world_layout.gd` hero props). Inspected all `.glb` primitives: `Float32` positions/normals/UVs/tangents preserved cleanly with no corrupt attributes; `survivor.glb` untouched.
+- **Incomplete / Out-of-Container Requirements:**
+  - `LightmapGI` lightmaps are **NOT baked** (baking requires running Godot Editor; only `GI_MODE_STATIC` readiness is configured).
+  - Full-world planar reflections and Godot `VolumetricFog` / `SDFGI` / `SSAO` / `SSR` are intentionally omitted due to OpenGL ES 3.0 / Adreno 612 constraints (replaced with Fresnel sky reflection, `UPDATE_ONCE` probes, and additive sun-shaft cards).
+  - No Godot binary, screenshots, measured FPS/draw-call/triangle/VRAM metrics, GitHub Actions APK build, or physical Redmi Note 7 Pro test exist from this container.
+

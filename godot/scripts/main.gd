@@ -36,7 +36,9 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"detail_end": 0.0,
 		"detail_on": false,
 		"cam_far": 320.0,
-		"filmic": false
+		"filmic": false,
+		"light_shafts": false,
+		"refl_strength": 0.35
 	},
 	{
 		"name": "Bal",
@@ -57,7 +59,9 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"detail_end": 26.0,
 		"detail_on": true,
 		"cam_far": 480.0,
-		"filmic": true
+		"filmic": true,
+		"light_shafts": true,
+		"refl_strength": 0.72
 	},
 	{
 		"name": "High",
@@ -78,7 +82,9 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"detail_end": 40.0,
 		"detail_on": true,
 		"cam_far": 520.0,
-		"filmic": true
+		"filmic": true,
+		"light_shafts": true,
+		"refl_strength": 1.00
 	}
 ]
 
@@ -121,6 +127,10 @@ var _e4_info: Dictionary = {}
 var _object_pool: ObjectPool
 var _audio_mgr: AudioManager
 var _reflection_probe: ReflectionProbe
+var _reflection_probe_west: ReflectionProbe
+var _water_mat_ref: Material
+var _light_shaft_nodes: Array = []
+var _light_shaft_mat: StandardMaterial3D
 var _bloom_enabled: bool = true
 var _refl_enabled: bool = true
 var _hud_scale: float = 1.0
@@ -250,6 +260,31 @@ func _collect_district_lights() -> void:
 	var wmat: Variant = _e4_info.get("warn_light_mat", null)
 	if wmat is StandardMaterial3D:
 		_warn_light_mat = wmat
+	_water_mat_ref = _e4_info.get("water_mat", null) as Material
+	_light_shaft_nodes.clear()
+	var e4_shafts: Variant = _e4_info.get("light_shaft_nodes", [])
+	if e4_shafts is Array:
+		for sn in (e4_shafts as Array):
+			_light_shaft_nodes.append(sn)
+	var smat: Variant = _e4_info.get("light_shaft_mat", null)
+	if smat is StandardMaterial3D:
+		_light_shaft_mat = smat
+	# Lightweight forest-clearing volumetric-style sun-shaft haze cards (2 additive quads, zero shadows, OFF on Low)
+	if _light_shaft_mat != null:
+		var c_mesh := QuadMesh.new()
+		c_mesh.size = Vector2(5.2, 16.0)
+		var clearing_pts: Array[Vector3] = [Vector3(-11.0, WorldLayout.sample_height(-11.0, 2.0) + 7.2, 2.0), Vector3(14.5, WorldLayout.sample_height(14.5, 19.0) + 7.6, 19.0)]
+		for ci in range(clearing_pts.size()):
+			var cs := MeshInstance3D.new()
+			cs.name = "ClearingSunShaft_%d" % ci
+			cs.mesh = c_mesh
+			cs.material_override = _light_shaft_mat
+			cs.position = clearing_pts[ci]
+			cs.rotation = Vector3(0.0, 0.55 + float(ci) * 0.85, 0.30)
+			cs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			cs.visibility_range_end = 110.0
+			add_child(cs)
+			_light_shaft_nodes.append(cs)
 
 func _setup_audio_and_pool() -> void:
 	_object_pool = ObjectPool.new()
@@ -304,17 +339,28 @@ func _setup_environment_and_sun() -> void:
 	world_env.environment = _env
 	add_child(world_env)
 
-	# Single static mobile ReflectionProbe for grounded metallic/clearcoat sheen on Charger R/T & glass
+	# Two static mobile ReflectionProbes (UPDATE_ONCE) covering Hub/Millbrook & Westgate Depot/River
 	_reflection_probe = ReflectionProbe.new()
 	_reflection_probe.name = "HubReflectionProbe"
 	_reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 	_reflection_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
 	_reflection_probe.size = Vector3(180.0, 40.0, 180.0)
-	_reflection_probe.position = Vector3(0.0, 12.0, 10.0)
-	_reflection_probe.intensity = 0.62
-	_reflection_probe.max_distance = 160.0
+	_reflection_probe.position = Vector3(24.0, 12.0, 14.0)
+	_reflection_probe.intensity = 0.64
+	_reflection_probe.max_distance = 170.0
 	_reflection_probe.visible = _refl_enabled
 	add_child(_reflection_probe)
+
+	_reflection_probe_west = ReflectionProbe.new()
+	_reflection_probe_west.name = "WestgateReflectionProbe"
+	_reflection_probe_west.update_mode = ReflectionProbe.UPDATE_ONCE
+	_reflection_probe_west.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
+	_reflection_probe_west.size = Vector3(120.0, 36.0, 130.0)
+	_reflection_probe_west.position = Vector3(-72.0, 12.0, 6.0)
+	_reflection_probe_west.intensity = 0.58
+	_reflection_probe_west.max_distance = 135.0
+	_reflection_probe_west.visible = _refl_enabled
+	add_child(_reflection_probe_west)
 
 	_sun = DirectionalLight3D.new()
 	_sun.shadow_enabled = true
@@ -443,6 +489,22 @@ func _build_chunked_environment() -> void:
 	var rock_lod0_mat: Material = rock0_info.get("material", _shared_mat) as Material
 	var rock_lod1_mesh: Mesh = rock1_info.get("mesh", rock_lod0_mesh) as Mesh
 	var rock_lod1_mat: Material = rock1_info.get("material", rock_lod0_mat) as Material
+	if rock_lod1_mat is StandardMaterial3D:
+		var rm1_std := (rock_lod1_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+		var rn_tex := MeshFactory.load_tex("rock_normal.jpg")
+		var ro_tex := MeshFactory.load_tex("rock_orm.png")
+		if rn_tex != null:
+			rm1_std.normal_enabled = true
+			rm1_std.normal_texture = rn_tex
+			rm1_std.normal_scale = 0.85
+		if ro_tex != null:
+			rm1_std.orm_texture = ro_tex
+			rm1_std.ao_enabled = true
+			rm1_std.ao_light_affect = 0.42
+			rm1_std.roughness = 1.0
+			rm1_std.metallic = 1.0
+		rm1_std.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+		rock_lod1_mat = rm1_std
 	_shared_rock_mesh = rock_lod1_mesh
 	_shared_rock_mat = rock_lod1_mat
 
@@ -919,6 +981,9 @@ func _setup_world_streaming() -> void:
 		if _hud != null:
 			_hud.reveal_minimap_sector(coord)
 	)
+	var sm_bush_mat: Material = _sector_manager.get_wind_foliage_mat()
+	if sm_bush_mat != null:
+		_wind_foliage_mats.append(sm_bush_mat)
 	for vsid in _state_store.get_visited_sector_ids():
 		var parts: PackedStringArray = vsid.split("_")
 		if parts.size() == 3:
@@ -1236,8 +1301,10 @@ func _toggle_reflections() -> void:
 	_refl_enabled = not _refl_enabled
 	if _reflection_probe != null:
 		_reflection_probe.visible = _refl_enabled
+	if _reflection_probe_west != null:
+		_reflection_probe_west.visible = _refl_enabled
 	_hud.set_reflections_label(_refl_enabled)
-	_hud.show_toast("Reflections ON (Probe)" if _refl_enabled else "Reflections OFF", 1.6)
+	_hud.show_toast("Reflections ON (Probes)" if _refl_enabled else "Reflections OFF", 1.6)
 
 func _apply_bloom_settings() -> void:
 	if _env == null:
@@ -1330,6 +1397,14 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 	_apply_bloom_settings()
 	if _reflection_probe != null:
 		_reflection_probe.visible = _refl_enabled
+	if _reflection_probe_west != null:
+		_reflection_probe_west.visible = _refl_enabled
+	var shafts_on: bool = bool(p.get("light_shafts", true)) and _fx_enabled
+	for sn in _light_shaft_nodes:
+		if sn is MeshInstance3D:
+			(sn as MeshInstance3D).visible = shafts_on
+	if _water_mat_ref is ShaderMaterial:
+		(_water_mat_ref as ShaderMaterial).set_shader_parameter("refl_strength", float(p.get("refl_strength", 0.72)) if _refl_enabled else 0.18)
 	_hud.set_bloom_label(_bloom_enabled)
 	_hud.set_reflections_label(_refl_enabled)
 	_hud.set_quality_label(str(p["name"]))
@@ -1658,12 +1733,13 @@ func _apply_day_night(progress: float) -> void:
 	_env.fog_light_color = sky_hor.lerp(Color(0.84, 0.88, 0.94), wx_flash * 0.28)
 	_env.fog_density = wx_fog_density
 	_env.ambient_light_color = Color(0.32, 0.40, 0.52).lerp(Color(0.64, 0.68, 0.72), day_f).lerp(Color(0.54, 0.58, 0.62), wx_desat * 0.45)
-	_env.ambient_light_energy = maxf(lerpf(0.28, 0.74, day_f) * wx_amb_mul, 0.24) + wx_flash * 0.22
-	# Grounded color grading responding to time-of-day & overcast weather
+	_env.ambient_light_energy = maxf(lerpf(0.30, 0.76, day_f) * wx_amb_mul, 0.26) + wx_flash * 0.22
+	# Grounded cinematic color grading across Clear Day, Cloudy, Rain, Fog, Sunset & Night
+	var is_fog_wx: float = clampf((_weather.fog_amount - 0.35) * 1.4, 0.0, 1.0) if _weather != null else 0.0
 	_env.adjustment_enabled = true
-	_env.adjustment_contrast = lerpf(1.08, 1.04, day_f) + wx_desat * 0.03
-	_env.adjustment_saturation = clampf(lerpf(0.82, 0.96, day_f) - wx_desat * 0.22 + twilight_w * 0.08, 0.62, 1.06)
-	_env.adjustment_brightness = lerpf(0.95, 1.02, day_f)
+	_env.adjustment_contrast = clampf(lerpf(1.07, 1.05, day_f) + wx_desat * 0.02 - is_fog_wx * 0.05, 0.98, 1.12)
+	_env.adjustment_saturation = clampf(lerpf(0.84, 0.98, day_f) - wx_desat * 0.18 + twilight_w * 0.09 - is_fog_wx * 0.10, 0.64, 1.08)
+	_env.adjustment_brightness = clampf(lerpf(0.96, 1.02, day_f) - is_fog_wx * 0.02, 0.92, 1.04)
 	# Emissive streetlights & subtle ground cones ramp smoothly at dusk/night
 	var night_f: float = clampf(1.0 - day_f * 1.35, 0.0, 1.0)
 	for lm in _night_light_mats:
@@ -1673,8 +1749,35 @@ func _apply_day_night(progress: float) -> void:
 	for lc in _light_cones:
 		if lc is MeshInstance3D:
 			(lc as MeshInstance3D).visible = show_cones
+	var sun_col := Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.84, 0.64), twilight_w * 0.65).lerp(Color(1.0, 0.95, 0.86), clampf(day_f * 1.15 - 0.15, 0.0, 1.0)).lerp(Color(0.80, 0.84, 0.90), wx_desat * 0.40)
 	_sun.light_energy = lerpf(0.28, 1.62, day_f) * wx_sun_dim + wx_flash * 0.55
-	_sun.light_color = Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.84, 0.64), twilight_w * 0.65).lerp(Color(1.0, 0.95, 0.86), clampf(day_f * 1.15 - 0.15, 0.0, 1.0)).lerp(Color(0.80, 0.84, 0.90), wx_desat * 0.40)
+	_sun.light_color = sun_col
+
+	# Sync sky-horizon reflection & backlit sun-translucency uniforms across water, terrain puddles & foliage shaders
+	var refl_mul: float = float(QUALITY_PRESETS[_quality_idx].get("refl_strength", 0.72)) if _refl_enabled else 0.18
+	if _water_mat_ref is ShaderMaterial:
+		var wm := _water_mat_ref as ShaderMaterial
+		wm.set_shader_parameter("sky_horizon_color", sky_hor)
+		wm.set_shader_parameter("sun_dir", dir)
+		wm.set_shader_parameter("sun_color", sun_col)
+		wm.set_shader_parameter("refl_strength", refl_mul)
+	if _terrain_mat is ShaderMaterial:
+		(_terrain_mat as ShaderMaterial).set_shader_parameter("sky_horizon_color", sky_hor)
+	for fm in _wind_foliage_mats:
+		if fm is ShaderMaterial:
+			var fsm := fm as ShaderMaterial
+			fsm.set_shader_parameter("sun_dir", dir)
+			fsm.set_shader_parameter("sun_color", sun_col)
+
+	# Modulate lightweight additive skylight & clearing sun-shafts (faded in overcast/rain/night)
+	if _light_shaft_mat != null:
+		var shaft_vis_ok: bool = bool(QUALITY_PRESETS[_quality_idx].get("light_shafts", true)) and _fx_enabled and day_f > 0.16 and wx_sun_dim > 0.42
+		var shaft_alpha: float = clampf((day_f - 0.12) * wx_sun_dim * (0.09 + twilight_w * 0.05), 0.0, 0.14)
+		_light_shaft_mat.albedo_color = Color(sun_col.r, sun_col.g, sun_col.b, shaft_alpha)
+		for sn in _light_shaft_nodes:
+			if sn is MeshInstance3D:
+				(sn as MeshInstance3D).visible = shaft_vis_ok
+
 	_player_char.set_day_factor(day_f)
 	if _car != null:
 		_car.set_day_factor(day_f)

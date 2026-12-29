@@ -33,6 +33,8 @@ var _rock_mesh: Mesh
 var _rock_mat: Material
 var _far_tree_mesh: ArrayMesh
 var _far_tree_mat: StandardMaterial3D
+var _bush_mesh: ArrayMesh
+var _bush_mat: Material
 var _ruin_mat: StandardMaterial3D
 
 # Active sector registry: "sec_x_z" -> Dictionary
@@ -82,13 +84,13 @@ func setup(
 	_far_tree_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_far_tree_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
 
-	_ruin_mat = StandardMaterial3D.new()
-	_ruin_mat.albedo_color = Color(0.94, 0.92, 0.88)
+	_ruin_mat = MeshFactory.make_pbr_material("concrete_albedo.jpg", "concrete_normal.jpg", 0.92, 1.0, 0.85, 0.0, "concrete_orm.png")
+	_ruin_mat.albedo_color = Color(0.95, 0.93, 0.90)
 	_ruin_mat.vertex_color_use_as_albedo = true
-	_ruin_mat.roughness = 0.94
-	_ruin_mat.metallic = 0.04
 
 	_far_tree_mesh = _build_far_tree_impostor_mesh()
+	_bush_mesh = _build_sector_bush_mesh()
+	_bush_mat = MeshFactory.make_wind_foliage_material("foliage_broadleaf.png", 0.42, 0.12, 1.35)
 
 	# Permanently register origin sector (0, 0) — owned & rendered by main.gd E1-E5
 	var origin_id: String = WorldLayout.sector_id(Vector2i(0, 0))
@@ -102,6 +104,7 @@ func setup(
 		"colliders": [],
 		"trees": [],
 		"rocks": [],
+		"bushes": [],
 		"ruins": []
 	}
 	if state_store != null:
@@ -154,6 +157,24 @@ func _build_far_tree_impostor_mesh() -> ArrayMesh:
 			st.set_color(bark_lo); st.add_vertex(b1)
 	st.generate_normals()
 	return st.commit()
+
+func _build_sector_bush_mesh() -> ArrayMesh:
+	## Low-poly 3-plane crossed undergrowth shrub card (~12 tris, shared wind foliage texture).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ang_d in [0.0, 60.0, 120.0]:
+		var b := Basis(Vector3.UP, deg_to_rad(ang_d))
+		var bl := b * Vector3(-0.92, 0.0, 0.0)
+		var br := b * Vector3(0.92, 0.0, 0.0)
+		var tl := b * Vector3(-0.78, 1.28, 0.0)
+		var tr := b * Vector3(0.78, 1.28, 0.0)
+		var n := b * Vector3.BACK
+		MeshFactory._add_tri_uv(st, tl, Vector2(0, 0), tr, Vector2(1, 0), br, Vector2(1, 1), n, Color(0.46, 0.56, 0.34))
+		MeshFactory._add_tri_uv(st, tl, Vector2(0, 0), br, Vector2(1, 1), bl, Vector2(0, 1), n, Color(0.46, 0.56, 0.34))
+	return st.commit()
+
+func get_wind_foliage_mat() -> Material:
+	return _bush_mat
 
 func is_sector_loaded(c: Vector2i) -> bool:
 	return _sectors.has(WorldLayout.sector_id(c))
@@ -233,6 +254,7 @@ func request_sector_stage(c: Vector2i, target_lod: int) -> bool:
 			"biome": WorldLayout.sector_biome(c.x, c.y),
 			"trees": [],
 			"rocks": [],
+			"bushes": [],
 			"ruins": [],
 			"colliders": [],
 			"terrain_mesh": null,
@@ -275,6 +297,7 @@ func step_pending_job() -> bool:
 			"all_colliders": _pending_job["colliders"],
 			"trees": _pending_job["trees"],
 			"rocks": _pending_job["rocks"],
+			"bushes": _pending_job.get("bushes", []),
 			"ruins": _pending_job["ruins"]
 		}
 		_sectors[sid] = rec
@@ -336,6 +359,7 @@ func _transition_sector_lod(rec: Dictionary, new_lod: int) -> void:
 		"biome": str(rec["biome"]),
 		"trees": rec["trees"],
 		"rocks": rec["rocks"],
+		"bushes": rec.get("bushes", []),
 		"ruins": rec["ruins"],
 		"terrain_mesh": _build_sector_terrain_mesh(c, res, new_lod == SectorLod.FAR),
 		"water_mesh": _build_sector_river_mesh(c) if (c.x == 0 and _water_mat != null) else null
@@ -461,8 +485,25 @@ func _stage_generate_metadata(job: Dictionary) -> void:
 			ruins.append({"kind": kind_c, "x": hx, "y": hy, "z": hz, "w": 9.5, "d": 7.5, "h": 4.2, "rot_y": rng.range_float(0.0, TAU)})
 			colliders.append({"x": hx, "z": hz, "r": 5.2})
 
+	var bushes: Array = []
+	var bush_target: int = 44 if (biome == "dense_forest" or biome == "river_valley") else 26
+	for bi in range(bush_target):
+		var bx: float = ctr.x + rng.range_float(-half + 8.0, half - 8.0)
+		var bz: float = ctr.y + rng.range_float(-half + 8.0, half - 8.0)
+		if WorldLayout.road_factor(bx, bz) > 0.08:
+			continue
+		if c.x == 0 and WorldLayout.is_in_river(bx, bz, 1.5):
+			continue
+		bushes.append({
+			"x": bx, "y": WorldLayout.sample_height(bx, bz) - 0.05, "z": bz,
+			"scale": rng.range_float(0.75, 1.45),
+			"rot_y": rng.range_float(0.0, TAU),
+			"tint": rng.range_float(0.0, 1.0)
+		})
+
 	job["trees"] = trees
 	job["rocks"] = rocks
+	job["bushes"] = bushes
 	job["ruins"] = ruins
 	job["colliders"] = colliders
 
@@ -612,6 +653,7 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 			f_node.name = "FarTreesMM"
 			f_node.multimesh = fmm
 			f_node.material_override = _far_tree_mat
+			f_node.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -12.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 48.0, WorldLayout.SECTOR_SIZE))
 			f_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(f_node)
 		else:
@@ -644,6 +686,7 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 					var mn := MultiMeshInstance3D.new()
 					mn.name = "Trees_sp%d" % sp
 					mn.multimesh = mm
+					mn.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -12.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 48.0, WorldLayout.SECTOR_SIZE))
 					mn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					root.add_child(mn)
 
@@ -668,8 +711,34 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 		rn.name = "RocksMM"
 		rn.multimesh = rmm
 		rn.material_override = _rock_mat
+		rn.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -12.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 36.0, WorldLayout.SECTOR_SIZE))
+		rn.visibility_range_end = 195.0
 		rn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(rn)
+
+	# Undergrowth shrubs (NEAR sectors only — seamless foliage density beyond origin hub!)
+	var bushes: Array = data.get("bushes", [])
+	if lod == SectorLod.NEAR and not bushes.is_empty() and _bush_mesh != null:
+		var bmm := MultiMesh.new()
+		bmm.transform_format = MultiMesh.TRANSFORM_3D
+		bmm.use_colors = true
+		bmm.mesh = _bush_mesh
+		bmm.instance_count = bushes.size()
+		for i in range(bushes.size()):
+			var b: Dictionary = bushes[i]
+			var s: float = float(b["scale"])
+			var basis := Basis(Vector3.UP, float(b["rot_y"])).scaled(Vector3(s, s * 0.92, s))
+			bmm.set_instance_transform(i, Transform3D(basis, Vector3(float(b["x"]) - ctr.x, float(b["y"]), float(b["z"]) - ctr.y)))
+			var tv: float = float(b["tint"])
+			bmm.set_instance_color(i, Color(0.84, 0.90, 0.78).lerp(Color(1.02, 0.98, 0.84), tv))
+		var b_node := MultiMeshInstance3D.new()
+		b_node.name = "BushesMM"
+		b_node.multimesh = bmm
+		b_node.material_override = _bush_mat
+		b_node.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -10.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 28.0, WorldLayout.SECTOR_SIZE))
+		b_node.visibility_range_end = 112.0
+		b_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(b_node)
 
 	# Batched multi-part sector landmarks (1 draw call for all barns, houses, canopies & utility poles in sector!)
 	var ruins: Array = data["ruins"]
@@ -708,6 +777,7 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 			rmi.mesh = r_mesh
 			rmi.material_override = _ruin_mat
 			rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rmi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
 			root.add_child(rmi)
 
 	return root

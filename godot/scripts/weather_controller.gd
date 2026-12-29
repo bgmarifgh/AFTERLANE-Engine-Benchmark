@@ -458,8 +458,9 @@ func _push_shader_uniforms(focus_pos: Vector3) -> void:
 		var bc: Color = wm["base_col"]
 		var d: float = lerpf(1.0, float(wm["darken"]), wetness)
 		mat.albedo_color = Color(bc.r * d, bc.g * d, bc.b * d, bc.a)
-		mat.roughness = lerpf(float(wm["base_rough"]), float(wm["wet_rough"]), wetness)
-		mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX if wet_spec_on else BaseMaterial3D.SPECULAR_DISABLED
+		if mat.orm_texture == null:
+			mat.roughness = lerpf(float(wm["base_rough"]), float(wm["wet_rough"]), wetness)
+		mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX if (wet_spec_on or mat.orm_texture != null or mat.metallic > 0.1) else BaseMaterial3D.SPECULAR_DISABLED
 
 func _update_cloud_colors(day_f: float, twilight_w: float) -> void:
 	if _cloud_mat == null:

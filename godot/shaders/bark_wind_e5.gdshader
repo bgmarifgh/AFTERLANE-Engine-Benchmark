@@ -7,6 +7,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_d
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D orm_tex : filter_linear_mipmap, repeat_enable;
+uniform float use_orm = 0.0;
 uniform float normal_scale = 0.85;
 uniform vec4 tint_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float wind_strength = 0.22;
@@ -17,9 +19,11 @@ uniform float wind_max_dist = 82.0;
 uniform float wetness = 0.0;
 
 varying vec4 v_col;
+varying float v_local_y;
 
 void vertex() {
 	v_col = COLOR;
+	v_local_y = VERTEX.y;
 	vec3 inst_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float cam_dist = length(inst_world - CAMERA_POSITION_WORLD);
 	float dist_mask = 1.0 - smoothstep(wind_max_dist * 0.65, wind_max_dist, cam_dist);
@@ -38,10 +42,20 @@ void vertex() {
 
 void fragment() {
 	vec3 tex = texture(albedo_tex, UV).rgb * tint_color.rgb * v_col.rgb;
+	float ao_v = 1.0;
+	float base_rough = 0.95;
+	if (use_orm > 0.5) {
+		vec3 orm = texture(orm_tex, UV).rgb;
+		ao_v = mix(1.0, orm.r, 0.55);
+		base_rough = orm.g;
+	}
+	// Subtle moss/damp darkening near tree root base
+	float root_moss = 1.0 - smoothstep(0.1, 1.9, v_local_y);
+	tex = mix(tex, tex * vec3(0.76, 0.88, 0.64), root_moss * 0.42);
 	float damp = mix(1.0, 0.72, clamp(wetness, 0.0, 1.0));
-	ALBEDO = tex * damp;
+	ALBEDO = tex * ao_v * damp;
 	NORMAL_MAP = texture(normal_tex, UV).rgb;
 	NORMAL_MAP_DEPTH = normal_scale;
-	ROUGHNESS = mix(0.95, 0.62, clamp(wetness, 0.0, 1.0));
+	ROUGHNESS = mix(base_rough, 0.60, clamp(wetness, 0.0, 1.0));
 	METALLIC = 0.0;
 }

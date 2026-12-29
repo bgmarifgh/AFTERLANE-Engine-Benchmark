@@ -64,7 +64,8 @@ static func make_pbr_material(
 	roughness_val: float = 0.90,
 	uv_scale: float = 1.0,
 	normal_scale: float = 0.85,
-	metallic_val: float = 0.0
+	metallic_val: float = 0.0,
+	orm_file: String = ""
 ) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	var a_tex := load_tex(albedo_file)
@@ -76,11 +77,20 @@ static func make_pbr_material(
 			mat.normal_enabled = true
 			mat.normal_texture = n_tex
 			mat.normal_scale = normal_scale
-	mat.roughness = roughness_val
-	mat.metallic = metallic_val
+	if orm_file != "":
+		var o_tex := load_tex(orm_file)
+		if o_tex != null:
+			mat.orm_texture = o_tex
+			mat.ao_enabled = true
+			mat.ao_light_affect = 0.45
+			mat.roughness = 1.0
+			mat.metallic = 1.0
+	else:
+		mat.roughness = roughness_val
+		mat.metallic = metallic_val
 	mat.uv1_scale = Vector3(uv_scale, uv_scale, uv_scale)
 	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
-	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX if orm_file != "" else BaseMaterial3D.SPECULAR_DISABLED
 	return mat
 
 static func make_foliage_material(albedo_file: String, scissor_threshold: float = 0.42) -> StandardMaterial3D:
@@ -124,11 +134,12 @@ static func make_wind_bark_material(
 	tint: Color = Color.WHITE,
 	normal_scale: float = 0.90,
 	sway_amp: float = 0.14,
-	ref_height: float = 6.5
+	ref_height: float = 6.5,
+	orm_file: String = "bark_orm.png"
 ) -> Material:
 	var sh_path := "res://shaders/bark_wind_e5.gdshader"
 	if not ResourceLoader.exists(sh_path):
-		var fallback := make_pbr_material(albedo_file, normal_file, 0.94, 1.0, normal_scale)
+		var fallback := make_pbr_material(albedo_file, normal_file, 0.94, 1.0, normal_scale, 0.0, orm_file)
 		fallback.albedo_color = tint
 		return fallback
 	var mat := ShaderMaterial.new()
@@ -139,6 +150,11 @@ static func make_wind_bark_material(
 	var n_tex := load_tex(normal_file)
 	if n_tex != null:
 		mat.set_shader_parameter("normal_tex", n_tex)
+	if orm_file != "":
+		var o_tex := load_tex(orm_file)
+		if o_tex != null:
+			mat.set_shader_parameter("orm_tex", o_tex)
+			mat.set_shader_parameter("use_orm", 1.0)
 	mat.set_shader_parameter("normal_scale", normal_scale)
 	mat.set_shader_parameter("tint_color", tint)
 	mat.set_shader_parameter("sway_amp", sway_amp)

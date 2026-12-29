@@ -24,6 +24,7 @@ uniform float wetness = 0.0;
 uniform float rain_intensity = 0.0;
 uniform float cloud_cover = 0.14;
 uniform float wind_strength = 0.22;
+uniform vec3 sky_horizon_color : source_color = vec3(0.56, 0.62, 0.68);
 
 varying vec3 v_world_pos;
 
@@ -117,10 +118,13 @@ void fragment() {
 	float dirt_puddle = smoothstep(0.62, 0.84, puddle_n) * clamp(w_dirt + w_road * 0.8, 0.0, 1.0);
 	float puddle_mask = max(rut_puddle * smoothstep(0.2, 0.8, w_road), dirt_puddle) * flat_bias * smoothstep(0.18, 0.88, wet);
 
-	// Damp surfaces darken naturally; puddles shift slightly cool sky-tinted
+	// Damp surfaces darken naturally; puddles pick up grounded sky-horizon Fresnel reflection tint
 	float absorb = mix(0.84, 0.62, clamp(w_road + w_dirt * 0.85 + w_rock * 0.6, 0.0, 1.0));
 	col *= mix(1.0, absorb, wet);
-	col = mix(col, col * 0.72 + vec3(0.05, 0.06, 0.08), puddle_mask * 0.65);
+	vec3 v_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	float p_fres = pow(1.0 - clamp(v_dir.y, 0.0, 1.0), 3.0);
+	vec3 puddle_col = mix(col * 0.66, sky_horizon_color * 0.88, clamp(0.18 + p_fres * 0.56, 0.0, 0.72));
+	col = mix(col, puddle_col, puddle_mask * 0.68);
 
 	// Subtle drifting cloud-shadow dappling driven by weather cloud_cover & wind_strength (0 extra samplers)
 	float cloud_drift = TIME * (0.012 + clamp(wind_strength, 0.0, 1.5) * 0.018);

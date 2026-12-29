@@ -47,7 +47,7 @@ static func _load_town_tex(file_name: String) -> Texture2D:
 		return ResourceLoader.load(path) as Texture2D
 	return null
 
-static func _make_tex_mat(tex: Texture2D, normal_tex: Texture2D = null, rough: float = 0.90, metal: float = 0.0) -> StandardMaterial3D:
+static func _make_tex_mat(tex: Texture2D, normal_tex: Texture2D = null, rough: float = 0.90, metal: float = 0.0, orm_tex: Texture2D = null, enable_spec: bool = false) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	if tex != null:
 		mat.albedo_texture = tex
@@ -55,11 +55,18 @@ static func _make_tex_mat(tex: Texture2D, normal_tex: Texture2D = null, rough: f
 		mat.normal_enabled = true
 		mat.normal_texture = normal_tex
 		mat.normal_scale = 0.80
+	if orm_tex != null:
+		mat.orm_texture = orm_tex
+		mat.ao_enabled = true
+		mat.ao_light_affect = 0.45
+		mat.roughness = 1.0
+		mat.metallic = 1.0
+	else:
+		mat.roughness = rough
+		mat.metallic = metal
 	mat.vertex_color_use_as_albedo = true
-	mat.roughness = rough
-	mat.metallic = metal
 	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
-	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX if (enable_spec or orm_tex != null) else BaseMaterial3D.SPECULAR_DISABLED
 	return mat
 
 static func _add_box(st: SurfaceTool, xf: Transform3D, center: Vector3, size: Vector3, col: Color, uv_tile: float = 2.4) -> void:
@@ -119,6 +126,7 @@ static func _add_committed(parent: Node3D, node_name: String, st: SurfaceTool, m
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = vis_end # 0.0 = never cull major district structures by origin distance
+	mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
 	parent.add_child(mi)
 	return 1
 
@@ -129,31 +137,45 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 
 	var concrete_tex := MeshFactory.load_tex("concrete_albedo.jpg")
 	var concrete_n := MeshFactory.load_tex("concrete_normal.jpg")
+	var concrete_orm := MeshFactory.load_tex("concrete_orm.png")
 	var wood_tex := MeshFactory.load_tex("wood_albedo.jpg")
 	var wood_n := MeshFactory.load_tex("wood_normal.jpg")
+	var wood_orm := MeshFactory.load_tex("wood_orm.png")
 	var rust_tex := MeshFactory.load_tex("rust_roof_albedo.jpg")
 	var rust_n := MeshFactory.load_tex("rust_roof_normal.jpg")
+	var rust_orm := MeshFactory.load_tex("rust_roof_orm.png")
 	var dirt_tex := MeshFactory.load_tex("dirt_albedo.jpg")
 	var rock_tex := MeshFactory.load_tex("rock_albedo.jpg")
+	var rock_n := MeshFactory.load_tex("rock_normal.jpg")
+	var rock_orm := MeshFactory.load_tex("rock_orm.png")
 	var asphalt_tex := _load_town_tex("asphalt_town_albedo.jpg")
 	var asphalt_n := _load_town_tex("asphalt_town_normal.jpg")
 	var asphalt_orm := _load_town_tex("asphalt_town_orm.png")
 	var siding_tex := _load_town_tex("siding_albedo.jpg")
+	var siding_n := _load_town_tex("siding_normal.jpg")
+	var siding_orm := _load_town_tex("siding_orm.png")
 	var brick_tex := _load_town_tex("brick_albedo.jpg")
+	var brick_n := _load_town_tex("brick_normal.jpg")
+	var brick_orm := _load_town_tex("brick_orm.png")
+	var trim_tex := _load_town_tex("arch_trim_albedo.png")
+	var trim_n := _load_town_tex("arch_trim_normal.png")
+	var trim_orm := _load_town_tex("arch_trim_orm.png")
+	var atlas_tex := _load_town_tex("env_props_atlas_albedo.png")
+	var atlas_n := _load_town_tex("env_props_atlas_normal.png")
+	var atlas_orm := _load_town_tex("env_props_atlas_orm.png")
 
-	var mat_conc := _make_tex_mat(concrete_tex, concrete_n, 0.94, 0.0)
-	var mat_asph := _make_tex_mat(asphalt_tex, asphalt_n, 0.90, 0.0)
-	if asphalt_orm != null:
-		mat_asph.orm_texture = asphalt_orm
-		mat_asph.ao_enabled = true
-		mat_asph.ao_light_affect = 0.45
-	var mat_metal := _make_tex_mat(rust_tex, rust_n, 0.72, 0.34)
-	var mat_wood := _make_tex_mat(wood_tex, wood_n, 0.92, 0.0)
-	var mat_side := _make_tex_mat(siding_tex, wood_n, 0.92, 0.0)
-	var mat_brick := _make_tex_mat(brick_tex, concrete_n, 0.94, 0.0)
+	var mat_conc := _make_tex_mat(concrete_tex, concrete_n, 0.94, 0.0, concrete_orm)
+	var mat_asph := _make_tex_mat(asphalt_tex, asphalt_n, 0.90, 0.0, asphalt_orm)
+	var mat_metal := _make_tex_mat(rust_tex, rust_n, 0.72, 0.34, rust_orm, true)
+	var mat_wood := _make_tex_mat(wood_tex, wood_n, 0.92, 0.0, wood_orm)
+	var mat_side := _make_tex_mat(siding_tex, siding_n if siding_n != null else wood_n, 0.92, 0.0, siding_orm)
+	var mat_brick := _make_tex_mat(brick_tex, brick_n if brick_n != null else concrete_n, 0.94, 0.0, brick_orm)
+	var mat_trim := _make_tex_mat(trim_tex, trim_n, 0.76, 0.28, trim_orm, true)
+	var mat_atlas := _make_tex_mat(atlas_tex, atlas_n, 0.80, 0.22, atlas_orm, true)
 	var mat_paint := MeshFactory.make_matte_vertex_material()
 	mat_paint.roughness = 0.68
 	mat_paint.metallic = 0.22
+	mat_paint.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
 	var mat_field := _make_tex_mat(dirt_tex, null, 0.96, 0.0)
 	var mat_glass := StandardMaterial3D.new()
 	mat_glass.albedo_color = Color(0.22, 0.27, 0.29, 0.54)
@@ -173,6 +195,8 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	var st_field := SurfaceTool.new(); st_field.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_glass := SurfaceTool.new(); st_glass.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_cable := SurfaceTool.new(); st_cable.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_trim := SurfaceTool.new(); st_trim.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_atlas := SurfaceTool.new(); st_atlas.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	# 1. River & Irrigation Ditch Water Surface (0-sampler shader, 1 draw call!)
 	var water_mat: Material = _build_water_surface(root)
@@ -190,6 +214,9 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	# 4b. E4 Roadside & environmental detail (abandoned roadside vehicles, damaged asphalt, utility poles + cables, culvert pipe, debris)
 	_build_e4_roadside_details(layout, st_conc, st_asph, st_metal, st_wood, st_paint, st_glass, st_cable)
 
+	# 4c. Architectural trim sheet (structural steel I-beams, pipe collars, hazard loading frames, fascias) & prop atlas
+	_build_e4_trim_and_atlas(layout, st_trim, st_atlas)
+
 	# Commit static batched district meshes (shadow casting limited to primary structures!)
 	var meshes_created: int = 0
 	meshes_created += _add_committed(root, "E4Concrete", st_conc, mat_conc, false, true)
@@ -198,13 +225,15 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	meshes_created += _add_committed(root, "E4TimberStructures", st_wood, mat_wood, true, true)
 	meshes_created += _add_committed(root, "E4FarmSiding", st_side, mat_side, true, true)
 	meshes_created += _add_committed(root, "E4BrickWork", st_brick, mat_brick, true, true)
+	meshes_created += _add_committed(root, "E4ArchTrim", st_trim, mat_trim, false, true)
+	meshes_created += _add_committed(root, "E4AtlasProps", st_atlas, mat_atlas, true, true)
 	meshes_created += _add_committed(root, "E4PaintedProps", st_paint, mat_paint, true, false)
 	meshes_created += _add_committed(root, "E4CropFields", st_field, mat_field, false, false)
 	meshes_created += _add_committed(root, "E4GlassWindows", st_glass, mat_glass, false, false, 115.0)
 	meshes_created += _add_committed(root, "E4UtilityCables", st_cable, mat_cable, false, false, 115.0)
 
 	# 5. MultiMesh riverbank boulders & reclaiming reeds/weeds (visibility-capped for Adreno 612!)
-	var bank_info: Dictionary = _build_river_banks_and_weeds(root, layout, rock_tex)
+	var bank_info: Dictionary = _build_river_banks_and_weeds(root, layout, rock_tex, rock_n, rock_orm)
 	var bank_nodes: Array = bank_info["nodes"]
 	var weed_wind_mat: Material = bank_info["weed_mat"]
 
@@ -247,7 +276,7 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 		b_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(b_mi)
 
-	# 9. Single shadowless warm interior fill light inside enterable Main Factory Hall
+	# 9. Shadowless warm interior fill lights inside enterable Main Factory Hall & Red Barn
 	var fac_light := OmniLight3D.new()
 	fac_light.name = "FactoryInteriorFillLight"
 	fac_light.position = Vector3(-82.0, iy + 4.8, -24.0)
@@ -259,8 +288,47 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	fac_light.visible = false
 	root.add_child(fac_light)
 
+	var barn_light := OmniLight3D.new()
+	barn_light.name = "BarnInteriorFillLight"
+	barn_light.position = Vector3(-80.0, fy + 3.6, 48.0)
+	barn_light.light_color = Color(1.0, 0.74, 0.44)
+	barn_light.light_energy = 0.0
+	barn_light.omni_range = 11.5
+	barn_light.omni_attenuation = 1.4
+	barn_light.shadow_enabled = false
+	barn_light.visible = false
+	root.add_child(barn_light)
+
+	# 10. Lightweight ES 3.0 additive volumetric-style skylight sun-shaft quads inside Factory Hall & Red Barn
+	var shaft_mat := StandardMaterial3D.new()
+	shaft_mat.albedo_color = Color(1.0, 0.94, 0.78, 0.11)
+	shaft_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shaft_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	shaft_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	shaft_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shaft_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var shaft_nodes: Array[MeshInstance3D] = []
+	var shaft_mesh := QuadMesh.new()
+	shaft_mesh.size = Vector2(2.6, 6.4)
+	var shaft_pts: Array[Vector3] = [
+		Vector3(-86.0, iy + 3.1, -24.0),
+		Vector3(-78.0, iy + 3.1, -24.0),
+		Vector3(-80.0, fy + 2.8, 48.0)
+	]
+	for si in range(shaft_pts.size()):
+		var smi := MeshInstance3D.new()
+		smi.name = "SkylightShaft_%d" % si
+		smi.mesh = shaft_mesh
+		smi.material_override = shaft_mat
+		smi.position = shaft_pts[si]
+		smi.rotation = Vector3(0.0, 0.48 + float(si) * 0.65, 0.24)
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		smi.visibility_range_end = 95.0
+		root.add_child(smi)
+		shaft_nodes.append(smi)
+
 	return {
-		"instantiated": meshes_created >= 8 and water_ok,
+		"instantiated": meshes_created >= 10 and water_ok,
 		"meshes_created": meshes_created,
 		"water_ok": water_ok,
 		"water_mat": water_mat,
@@ -271,15 +339,59 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 		"total_e4_buildings": ind_count + farm_count,
 		"occluder_count": occ_count,
 		"warn_light_mat": warn_mat,
-		"interior_lights": [fac_light],
+		"interior_lights": [fac_light, barn_light],
+		"light_shaft_nodes": shaft_nodes,
+		"light_shaft_mat": shaft_mat,
 		"wind_foliage_mats": [weed_wind_mat] if weed_wind_mat is ShaderMaterial else [],
 		"wet_mats": [
 			{"mat": mat_asph, "wet_rough": 0.24, "darken": 0.64},
 			{"mat": mat_conc, "wet_rough": 0.36, "darken": 0.72},
 			{"mat": mat_metal, "wet_rough": 0.28, "darken": 0.76},
-			{"mat": mat_side, "wet_rough": 0.44, "darken": 0.78}
+			{"mat": mat_side, "wet_rough": 0.44, "darken": 0.78},
+			{"mat": mat_trim, "wet_rough": 0.30, "darken": 0.76},
+			{"mat": mat_atlas, "wet_rough": 0.34, "darken": 0.76}
 		]
 	}
+
+static func _build_e4_trim_and_atlas(layout: WorldLayout, st_trim: SurfaceTool, st_atlas: SurfaceTool) -> void:
+	var iy: float = WorldLayout.IND_TARGET_ELEV
+	var fy: float = WorldLayout.FARM_TARGET_ELEV
+
+	# Structural steel I-beams (band 4), galvanized fascia (band 3), hazard dock stripes (band 6), pipe collars (band 5)
+	var fac_xf := Transform3D(Basis.IDENTITY, Vector3(-82.0, iy, -24.0))
+	TownBuilder._add_trim_box(st_trim, fac_xf, Vector3(0.0, 5.95, 6.18), Vector3(20.6, 0.34, 0.26), 4, 2.4)
+	TownBuilder._add_trim_box(st_trim, fac_xf, Vector3(0.0, 5.95, -6.18), Vector3(20.6, 0.34, 0.26), 3, 2.4)
+	for hx in [-3.4, 3.4]:
+		TownBuilder._add_trim_box(st_trim, fac_xf, Vector3(hx, 1.85, 6.24), Vector3(0.36, 3.6, 0.20), 6, 1.4)
+	# Overhead pipe collars along gantry line
+	for px in [-94.0, -86.0, -78.0, -70.0]:
+		TownBuilder._add_trim_box(st_trim, Transform3D.IDENTITY, Vector3(px, iy + 5.2, -13.0), Vector3(0.45, 0.72, 0.72), 5, 1.2)
+
+	# Warehouse loading dock hazard bumpers & Red Barn cornice trim
+	var wh_xf := Transform3D(Basis.IDENTITY, Vector3(-56.0, iy, -28.0))
+	TownBuilder._add_trim_box(st_trim, wh_xf, Vector3(0.0, 5.15, 4.46), Vector3(13.8, 0.30, 0.24), 3, 2.6)
+	TownBuilder._add_trim_box(st_trim, wh_xf, Vector3(0.0, 0.85, 4.48), Vector3(5.6, 0.28, 0.20), 6, 1.8)
+	var barn_xf := Transform3D(Basis.IDENTITY, Vector3(-80.0, fy, 48.0))
+	TownBuilder._add_trim_box(st_trim, barn_xf, Vector3(7.16, 4.35, 0.0), Vector3(0.24, 0.28, 10.6), 2, 2.2)
+
+	# Corrugated shipping containers (atlas quad 1 tinted olive/oxide/slate) in Westgate Depot yard
+	var cont_specs: Array = [
+		[Vector3(-64.2, iy + 1.28, -11.5), 0.12, Color(0.26, 0.38, 0.44)],
+		[Vector3(-74.0, iy + 1.28, -10.2), -0.06, Color(0.50, 0.28, 0.22)],
+		[Vector3(-87.5, iy + 1.28, -8.8), 0.04, Color(0.32, 0.40, 0.28)]
+	]
+	for cs in cont_specs:
+		var cp: Vector3 = cs[0]
+		TownBuilder._add_atlas_box(st_atlas, Transform3D(Basis(Vector3.UP, float(cs[1])), cp), Vector3.ZERO, Vector3(6.0, 2.52, 2.42), 1, cs[2])
+		layout.add_prop_collider(cp.x, cp.z, 2.1)
+
+	# Wood crates (quad 0), jersey barriers (quad 2), and industrial electrical cabinets (quad 3)
+	for crp in [Vector3(-75.2, iy + 0.42, -23.0), Vector3(-76.1, iy + 0.42, -23.2), Vector3(-75.6, iy + 1.22, -23.1), Vector3(-76.8, fy + 0.42, 43.2)]:
+		TownBuilder._add_atlas_box(st_atlas, Transform3D(Basis(Vector3.UP, crp.x * 0.25), crp), Vector3.ZERO, Vector3(0.90, 0.82, 0.90), 0, Color(0.96, 0.92, 0.86))
+	for jb in [Vector3(-62.5, iy + 0.44, 0.8), Vector3(-55.8, iy + 0.44, -19.8), Vector3(-44.0, WorldLayout.sample_height(-44.0, 12.2) + 0.44, 12.2)]:
+		TownBuilder._add_atlas_box(st_atlas, Transform3D(Basis(Vector3.UP, 0.08), jb), Vector3.ZERO, Vector3(2.4, 0.88, 0.58), 2, Color(0.92, 0.90, 0.86))
+	for ec in [Vector3(-71.8, iy + 1.35, -24.0), Vector3(-62.9, iy + 1.35, -28.0)]:
+		TownBuilder._add_atlas_box(st_atlas, Transform3D(Basis(Vector3.UP, PI * 0.5), ec), Vector3.ZERO, Vector3(0.84, 1.15, 0.36), 3, Color.WHITE)
 
 static func _build_water_surface(root: Node3D) -> Material:
 	var sh_path := "res://shaders/water_e4.gdshader"
@@ -996,7 +1108,7 @@ static func _add_tractor(layout: WorldLayout, st_paint: SurfaceTool, st_metal: S
 		_add_box(st_paint, xf, Vector3(sx * 0.86, 0.36, -1.05), Vector3(0.26, 0.72, 0.72), tire_c, 1.0) # Small front wheels
 	layout.add_prop_collider(pos.x, pos.z, 1.35)
 
-static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock_tex: Texture2D) -> Dictionary:
+static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock_tex: Texture2D, rock_n: Texture2D = null, rock_orm: Texture2D = null) -> Dictionary:
 	var rng := SeededRng.new(WorldLayout.WORLD_SEED + 404)
 	var nodes: Array[MultiMeshInstance3D] = []
 
@@ -1006,10 +1118,21 @@ static func _build_river_banks_and_weeds(root: Node3D, layout: WorldLayout, rock
 	var rock_mat := StandardMaterial3D.new()
 	if rock_tex != null:
 		rock_mat.albedo_texture = rock_tex
+	if rock_n != null:
+		rock_mat.normal_enabled = true
+		rock_mat.normal_texture = rock_n
+		rock_mat.normal_scale = 0.85
+	if rock_orm != null:
+		rock_mat.orm_texture = rock_orm
+		rock_mat.ao_enabled = true
+		rock_mat.ao_light_affect = 0.45
+		rock_mat.roughness = 1.0
+		rock_mat.metallic = 1.0
+	else:
+		rock_mat.roughness = 0.94
 	rock_mat.albedo_color = Color(0.76, 0.74, 0.70)
-	rock_mat.roughness = 0.94
 	rock_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
-	rock_mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	rock_mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX if rock_orm != null else BaseMaterial3D.SPECULAR_DISABLED
 
 	var rock_mm := MultiMesh.new()
 	rock_mm.transform_format = MultiMesh.TRANSFORM_3D

@@ -21,7 +21,9 @@ static func _make_tex_mat(
 	roughness_val: float = 0.92,
 	metallic_val: float = 0.0,
 	uv_scale: float = 1.0,
-	tint: Color = Color.WHITE
+	tint: Color = Color.WHITE,
+	orm_tex: Texture2D = null,
+	enable_spec: bool = false
 ) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	if tex != null:
@@ -30,14 +32,107 @@ static func _make_tex_mat(
 		mat.normal_enabled = true
 		mat.normal_texture = normal_tex
 		mat.normal_scale = 0.85
+	if orm_tex != null:
+		mat.orm_texture = orm_tex
+		mat.ao_enabled = true
+		mat.ao_light_affect = 0.45
+		mat.roughness = 1.0
+		mat.metallic = 1.0
+	else:
+		mat.roughness = roughness_val
+		mat.metallic = metallic_val
 	mat.albedo_color = tint
 	mat.vertex_color_use_as_albedo = true
-	mat.roughness = roughness_val
-	mat.metallic = metallic_val
 	mat.uv1_scale = Vector3(uv_scale, uv_scale, uv_scale)
 	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
-	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX if (enable_spec or orm_tex != null) else BaseMaterial3D.SPECULAR_DISABLED
 	return mat
+
+static func _add_trim_box(
+	st: SurfaceTool,
+	xform: Transform3D,
+	center: Vector3,
+	size: Vector3,
+	band_idx: int,
+	u_tile: float = 2.0,
+	color: Color = Color.WHITE
+) -> void:
+	## Maps every face horizontally along one band of the 8-band 512x512 arch_trim sheet.
+	var v0: float = (float(band_idx) + 0.08) / 8.0
+	var v1: float = (float(band_idx) + 0.92) / 8.0
+	var h: Vector3 = size * 0.5
+	var local_pts: Array[Vector3] = [
+		center + Vector3(-h.x, -h.y, -h.z), center + Vector3( h.x, -h.y, -h.z),
+		center + Vector3(-h.x,  h.y, -h.z), center + Vector3( h.x,  h.y, -h.z),
+		center + Vector3(-h.x, -h.y,  h.z), center + Vector3( h.x, -h.y,  h.z),
+		center + Vector3(-h.x,  h.y,  h.z), center + Vector3( h.x,  h.y,  h.z)
+	]
+	var pts: Array[Vector3] = []
+	for lp in local_pts:
+		pts.append(xform * lp)
+	var b := xform.basis.orthonormalized()
+	var ux: float = maxf(0.2, size.x / maxf(u_tile, 0.2))
+	var uz: float = maxf(0.2, size.z / maxf(u_tile, 0.2))
+	var uy: float = maxf(0.2, size.y / maxf(u_tile, 0.2))
+	var vx_u: float = ux if size.x >= size.z else uz
+	# +Y / -Y
+	MeshFactory._add_tri_uv(st, pts[2], Vector2(0.0, v0), pts[3], Vector2(vx_u, v0), pts[7], Vector2(vx_u, v1), b * Vector3.UP, color.lightened(0.04))
+	MeshFactory._add_tri_uv(st, pts[2], Vector2(0.0, v0), pts[7], Vector2(vx_u, v1), pts[6], Vector2(0.0, v1), b * Vector3.UP, color.lightened(0.04))
+	MeshFactory._add_tri_uv(st, pts[0], Vector2(0.0, v0), pts[5], Vector2(vx_u, v1), pts[1], Vector2(vx_u, v0), b * Vector3.DOWN, color.darkened(0.14))
+	MeshFactory._add_tri_uv(st, pts[0], Vector2(0.0, v0), pts[4], Vector2(0.0, v1), pts[5], Vector2(vx_u, v1), b * Vector3.DOWN, color.darkened(0.14))
+	# +Z / -Z
+	var u_fb: float = ux if size.x >= size.y else uy
+	MeshFactory._add_tri_uv(st, pts[6], Vector2(0.0, v0), pts[7], Vector2(u_fb, v0), pts[5], Vector2(u_fb, v1), b * Vector3.BACK, color)
+	MeshFactory._add_tri_uv(st, pts[6], Vector2(0.0, v0), pts[5], Vector2(u_fb, v1), pts[4], Vector2(0.0, v1), b * Vector3.BACK, color)
+	MeshFactory._add_tri_uv(st, pts[3], Vector2(0.0, v0), pts[2], Vector2(u_fb, v0), pts[0], Vector2(u_fb, v1), b * Vector3.FORWARD, color.darkened(0.04))
+	MeshFactory._add_tri_uv(st, pts[3], Vector2(0.0, v0), pts[0], Vector2(u_fb, v1), pts[1], Vector2(0.0, v1), b * Vector3.FORWARD, color.darkened(0.04))
+	# +X / -X
+	var u_lr: float = uz if size.z >= size.y else uy
+	MeshFactory._add_tri_uv(st, pts[7], Vector2(0.0, v0), pts[3], Vector2(u_lr, v0), pts[1], Vector2(u_lr, v1), b * Vector3.RIGHT, color.darkened(0.04))
+	MeshFactory._add_tri_uv(st, pts[7], Vector2(0.0, v0), pts[1], Vector2(u_lr, v1), pts[5], Vector2(0.0, v1), b * Vector3.RIGHT, color.darkened(0.04))
+	MeshFactory._add_tri_uv(st, pts[2], Vector2(0.0, v0), pts[6], Vector2(u_lr, v0), pts[4], Vector2(u_lr, v1), b * Vector3.LEFT, color)
+	MeshFactory._add_tri_uv(st, pts[2], Vector2(0.0, v0), pts[4], Vector2(u_lr, v1), pts[0], Vector2(0.0, v1), b * Vector3.LEFT, color)
+
+static func _add_atlas_box(
+	st: SurfaceTool,
+	xform: Transform3D,
+	center: Vector3,
+	size: Vector3,
+	quad_idx: int,
+	color: Color = Color.WHITE
+) -> void:
+	## Maps every face into the safe inner region of one quadrant of the 512x512 2x2 env_props_atlas.
+	var qx: int = quad_idx % 2
+	var qy: int = quad_idx / 2
+	var u0: float = 0.04 + float(qx) * 0.50
+	var u1: float = 0.46 + float(qx) * 0.50
+	var v0: float = 0.04 + float(qy) * 0.50
+	var v1: float = 0.46 + float(qy) * 0.50
+	var h: Vector3 = size * 0.5
+	var local_pts: Array[Vector3] = [
+		center + Vector3(-h.x, -h.y, -h.z), center + Vector3( h.x, -h.y, -h.z),
+		center + Vector3(-h.x,  h.y, -h.z), center + Vector3( h.x,  h.y, -h.z),
+		center + Vector3(-h.x, -h.y,  h.z), center + Vector3( h.x, -h.y,  h.z),
+		center + Vector3(-h.x,  h.y,  h.z), center + Vector3( h.x,  h.y,  h.z)
+	]
+	var pts: Array[Vector3] = []
+	for lp in local_pts:
+		pts.append(xform * lp)
+	var b := xform.basis.orthonormalized()
+	var uv00 := Vector2(u0, v0); var uv10 := Vector2(u1, v0)
+	var uv01 := Vector2(u0, v1); var uv11 := Vector2(u1, v1)
+	MeshFactory._add_tri_uv(st, pts[2], uv00, pts[3], uv10, pts[7], uv11, b * Vector3.UP, color.lightened(0.04))
+	MeshFactory._add_tri_uv(st, pts[2], uv00, pts[7], uv11, pts[6], uv01, b * Vector3.UP, color.lightened(0.04))
+	MeshFactory._add_tri_uv(st, pts[0], uv00, pts[5], uv11, pts[1], uv10, b * Vector3.DOWN, color.darkened(0.14))
+	MeshFactory._add_tri_uv(st, pts[0], uv00, pts[4], uv01, pts[5], uv11, b * Vector3.DOWN, color.darkened(0.14))
+	MeshFactory._add_tri_uv(st, pts[6], uv00, pts[7], uv10, pts[5], uv11, b * Vector3.BACK, color)
+	MeshFactory._add_tri_uv(st, pts[6], uv00, pts[5], uv11, pts[4], uv01, b * Vector3.BACK, color)
+	MeshFactory._add_tri_uv(st, pts[3], uv00, pts[2], uv10, pts[0], uv11, b * Vector3.FORWARD, color.darkened(0.04))
+	MeshFactory._add_tri_uv(st, pts[3], uv00, pts[0], uv11, pts[1], uv01, b * Vector3.FORWARD, color.darkened(0.04))
+	MeshFactory._add_tri_uv(st, pts[7], uv00, pts[3], uv10, pts[1], uv11, b * Vector3.RIGHT, color.darkened(0.04))
+	MeshFactory._add_tri_uv(st, pts[7], uv00, pts[1], uv11, pts[5], uv01, b * Vector3.RIGHT, color.darkened(0.04))
+	MeshFactory._add_tri_uv(st, pts[2], uv00, pts[6], uv10, pts[4], uv11, b * Vector3.LEFT, color)
+	MeshFactory._add_tri_uv(st, pts[2], uv00, pts[4], uv11, pts[0], uv01, b * Vector3.LEFT, color)
 
 static func _make_glass_mat() -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
@@ -153,32 +248,44 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 
 	var concrete_tex := MeshFactory.load_tex("concrete_albedo.jpg")
 	var concrete_n := MeshFactory.load_tex("concrete_normal.jpg")
+	var concrete_orm := MeshFactory.load_tex("concrete_orm.png")
 	var wood_tex := MeshFactory.load_tex("wood_albedo.jpg")
 	var wood_n := MeshFactory.load_tex("wood_normal.jpg")
+	var wood_orm := MeshFactory.load_tex("wood_orm.png")
 	var rust_tex := MeshFactory.load_tex("rust_roof_albedo.jpg")
 	var rust_n := MeshFactory.load_tex("rust_roof_normal.jpg")
+	var rust_orm := MeshFactory.load_tex("rust_roof_orm.png")
 	var road_n := MeshFactory.load_tex("road_normal.jpg")
 	var asphalt_tex := _load_town_tex("asphalt_town_albedo.jpg")
 	var asphalt_n := _load_town_tex("asphalt_town_normal.jpg")
 	var asphalt_orm := _load_town_tex("asphalt_town_orm.png")
 	var siding_tex := _load_town_tex("siding_albedo.jpg")
+	var siding_n := _load_town_tex("siding_normal.jpg")
+	var siding_orm := _load_town_tex("siding_orm.png")
 	var brick_tex := _load_town_tex("brick_albedo.jpg")
+	var brick_n := _load_town_tex("brick_normal.jpg")
+	var brick_orm := _load_town_tex("brick_orm.png")
+	var trim_tex := _load_town_tex("arch_trim_albedo.png")
+	var trim_n := _load_town_tex("arch_trim_normal.png")
+	var trim_orm := _load_town_tex("arch_trim_orm.png")
+	var atlas_tex := _load_town_tex("env_props_atlas_albedo.png")
+	var atlas_n := _load_town_tex("env_props_atlas_normal.png")
+	var atlas_orm := _load_town_tex("env_props_atlas_orm.png")
 
-	var mat_concrete := _make_tex_mat(concrete_tex, concrete_n, 0.94, 0.0, 1.0)
-	var mat_siding := _make_tex_mat(siding_tex, wood_n, 0.92, 0.0, 1.0)
-	var mat_brick := _make_tex_mat(brick_tex, concrete_n, 0.94, 0.0, 1.0)
-	var mat_wood := _make_tex_mat(wood_tex, wood_n, 0.91, 0.0, 1.0)
-	var mat_roof := _make_tex_mat(rust_tex, rust_n, 0.80, 0.25, 1.0)
-	var mat_asphalt := _make_tex_mat(asphalt_tex, asphalt_n if asphalt_n != null else road_n, 0.90, 0.0, 1.0)
-	if asphalt_orm != null:
-		mat_asphalt.orm_texture = asphalt_orm
-		mat_asphalt.ao_enabled = true
-		mat_asphalt.ao_light_affect = 0.45
+	var mat_concrete := _make_tex_mat(concrete_tex, concrete_n, 0.94, 0.0, 1.0, Color.WHITE, concrete_orm)
+	var mat_siding := _make_tex_mat(siding_tex, siding_n if siding_n != null else wood_n, 0.92, 0.0, 1.0, Color.WHITE, siding_orm)
+	var mat_brick := _make_tex_mat(brick_tex, brick_n if brick_n != null else concrete_n, 0.94, 0.0, 1.0, Color.WHITE, brick_orm)
+	var mat_wood := _make_tex_mat(wood_tex, wood_n, 0.91, 0.0, 1.0, Color.WHITE, wood_orm)
+	var mat_roof := _make_tex_mat(rust_tex, rust_n, 0.80, 0.25, 1.0, Color.WHITE, rust_orm, true)
+	var mat_asphalt := _make_tex_mat(asphalt_tex, asphalt_n if asphalt_n != null else road_n, 0.90, 0.0, 1.0, Color.WHITE, asphalt_orm)
+	var mat_trim := _make_tex_mat(trim_tex, trim_n, 0.78, 0.22, 1.0, Color.WHITE, trim_orm, true)
+	var mat_atlas := _make_tex_mat(atlas_tex, atlas_n, 0.82, 0.18, 1.0, Color.WHITE, atlas_orm, true)
 	var mat_glass := _make_glass_mat()
 	var mat_cable := MeshFactory.make_unshaded_color_material(Color(0.08, 0.08, 0.09))
 	var mat_paint := MeshFactory.make_matte_vertex_material()
 	mat_paint.roughness = 0.62
 	mat_paint.metallic = 0.24
+	mat_paint.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
 
 	# Shared town geometry buckets (minimizes draw calls drastically!)
 	var st_conc := SurfaceTool.new(); st_conc.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -190,6 +297,8 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	var st_glass := SurfaceTool.new(); st_glass.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_cable := SurfaceTool.new(); st_cable.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_paint := SurfaceTool.new(); st_paint.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_trim := SurfaceTool.new(); st_trim.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_atlas := SurfaceTool.new(); st_atlas.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	# 1. Paved Main Street, Cross-Street, Sidewalks, Curbs & Damaged Asphalt Patches
 	_build_roads_and_sidewalks(st_asph, st_conc)
@@ -237,7 +346,10 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	_build_parked_wreck(layout, st_paint, st_glass, Vector3(95.2, WorldLayout.sample_height(95.2, 22.8), 22.8), PI * 0.5 + 0.12, Color(0.26, 0.34, 0.32), true) # Service station pickup
 	_build_parked_wreck(layout, st_paint, st_glass, Vector3(38.0, WorldLayout.sample_height(38.0, 38.8), 38.8), 0.42, Color(0.38, 0.26, 0.24), false) # South lane rusted coupe
 
-	# Commit batched town meshes (9 static draws for the ENTIRE town; no origin-distance culling!)
+	# 8b. Architectural Trim Sheet dressing & 2x2 Prop Atlas instances (curb lips, fascias, frames, crates, dumpsters, barriers, utility boxes)
+	_build_town_trim_and_atlas(layout, ty, st_trim, st_atlas)
+
+	# Commit batched town meshes (11 static draws for the ENTIRE town; no origin-distance culling!)
 	var mesh_count: int = 0
 	mesh_count += _add_committed_mesh(root, "TownRoadsAsphalt", st_asph, mat_asphalt, false, true)
 	mesh_count += _add_committed_mesh(root, "TownConcrete", st_conc, mat_concrete, true, true)
@@ -245,6 +357,8 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	mesh_count += _add_committed_mesh(root, "TownBrick", st_brick, mat_brick, true, true)
 	mesh_count += _add_committed_mesh(root, "TownTimberProps", st_wood, mat_wood, false, true)
 	mesh_count += _add_committed_mesh(root, "TownRoofsMetal", st_roof, mat_roof, true, true)
+	mesh_count += _add_committed_mesh(root, "TownArchTrim", st_trim, mat_trim, false, true)
+	mesh_count += _add_committed_mesh(root, "TownAtlasProps", st_atlas, mat_atlas, true, true)
 	mesh_count += _add_committed_mesh(root, "TownWindowsGlass", st_glass, mat_glass, false, false)
 	mesh_count += _add_committed_mesh(root, "TownOverheadCables", st_cable, mat_cable, false, false)
 	mesh_count += _add_committed_mesh(root, "TownWreckedVehicles", st_paint, mat_paint, true, false)
@@ -317,7 +431,7 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 		root.add_child(c_mi)
 		light_cones.append(c_mi)
 
-	# 12. Single shadowless warm interior fill light inside enterable Grocery Shop
+	# 12. Shadowless warm interior fill lights inside all 3 enterable town buildings (Grocery, House A, House B)
 	var shop_light := OmniLight3D.new()
 	shop_light.name = "ShopInteriorFillLight"
 	shop_light.position = Vector3(63.0, ty + 3.0, 3.5)
@@ -329,13 +443,35 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	shop_light.visible = false
 	root.add_child(shop_light)
 
+	var ha_light := OmniLight3D.new()
+	ha_light.name = "HouseAInteriorFillLight"
+	ha_light.position = Vector3(38.5, ty + 2.7, 3.2)
+	ha_light.light_color = Color(1.0, 0.78, 0.48)
+	ha_light.light_energy = 0.0
+	ha_light.omni_range = 8.5
+	ha_light.omni_attenuation = 1.45
+	ha_light.shadow_enabled = false
+	ha_light.visible = false
+	root.add_child(ha_light)
+
+	var hb_light := OmniLight3D.new()
+	hb_light.name = "HouseBInteriorFillLight"
+	hb_light.position = Vector3(63.0, ty + 2.7, 30.0)
+	hb_light.light_color = Color(1.0, 0.76, 0.46)
+	hb_light.light_energy = 0.0
+	hb_light.omni_range = 9.0
+	hb_light.omni_attenuation = 1.45
+	hb_light.shadow_enabled = false
+	hb_light.visible = false
+	root.add_child(hb_light)
+
 	var tex_loaded: int = 0
-	for t in [concrete_tex, wood_tex, rust_tex, asphalt_tex, siding_tex, brick_tex]:
+	for t in [concrete_tex, wood_tex, rust_tex, asphalt_tex, siding_tex, brick_tex, trim_tex, atlas_tex]:
 		if t != null:
 			tex_loaded += 1
 
 	return {
-		"instantiated": mesh_count >= 6,
+		"instantiated": mesh_count >= 8,
 		"meshes_created": mesh_count,
 		"textures_loaded": tex_loaded,
 		"enterable_buildings": 3,
@@ -346,13 +482,79 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 		"occluder_count": occ_count,
 		"night_light_mats": [lamp_emit_mat],
 		"light_cones": light_cones,
-		"interior_lights": [shop_light],
+		"interior_lights": [shop_light, ha_light, hb_light],
 		"wet_mats": [
 			{"mat": mat_asphalt, "wet_rough": 0.24, "darken": 0.64},
 			{"mat": mat_concrete, "wet_rough": 0.36, "darken": 0.72},
-			{"mat": mat_roof, "wet_rough": 0.28, "darken": 0.74}
+			{"mat": mat_roof, "wet_rough": 0.28, "darken": 0.74},
+			{"mat": mat_trim, "wet_rough": 0.30, "darken": 0.76},
+			{"mat": mat_atlas, "wet_rough": 0.34, "darken": 0.76}
 		]
 	}
+
+static func _build_town_trim_and_atlas(layout: WorldLayout, ty: float, st_trim: SurfaceTool, st_atlas: SurfaceTool) -> void:
+	# 1. Curb lips & concrete cornice borders (trim band 7 = curb, band 0 = cornice, band 3 = fascia, band 1/2 = frames, band 6 = hazard)
+	for cx in [34.0, 56.0, 74.0]:
+		_add_trim_box(st_trim, Transform3D.IDENTITY, Vector3(cx, ty + 0.14, 12.18), Vector3(16.0, 0.24, 0.22), 7, 2.4)
+		_add_trim_box(st_trim, Transform3D.IDENTITY, Vector3(cx, ty + 0.14, 21.82), Vector3(16.0, 0.24, 0.22), 7, 2.4)
+
+	# House A facade cornice, roof fascia, door frame & window trims
+	var ha_xf := Transform3D(Basis.IDENTITY, Vector3(38.5, ty, 3.2))
+	_add_trim_box(st_trim, ha_xf, Vector3(0.0, 0.22, 4.04), Vector3(10.1, 0.36, 0.14), 0, 2.2)
+	_add_trim_box(st_trim, ha_xf, Vector3(0.0, 3.55, 4.18), Vector3(10.6, 0.24, 0.16), 3, 2.6)
+	_add_trim_box(st_trim, ha_xf, Vector3(0.0, 2.38, 4.06), Vector3(1.55, 0.18, 0.18), 2, 1.4)
+	for wx in [-2.6, 2.6]:
+		_add_trim_box(st_trim, ha_xf, Vector3(wx, 1.05, 4.06), Vector3(1.65, 0.14, 0.16), 1, 1.4)
+		_add_trim_box(st_trim, ha_xf, Vector3(wx, 2.30, 4.06), Vector3(1.65, 0.14, 0.16), 1, 1.4)
+
+	# Grocery Shop concrete coping, galvanized fascia, storefront window trims & door casing
+	var sh_xf := Transform3D(Basis.IDENTITY, Vector3(63.0, ty, 3.5))
+	_add_trim_box(st_trim, sh_xf, Vector3(0.0, 4.55, 4.30), Vector3(12.3, 0.34, 0.22), 0, 2.4)
+	_add_trim_box(st_trim, sh_xf, Vector3(0.0, 3.12, 4.86), Vector3(12.4, 0.24, 0.18), 3, 2.6)
+	_add_trim_box(st_trim, sh_xf, Vector3(0.0, 2.42, 4.32), Vector3(1.9, 0.20, 0.18), 2, 1.4)
+	for sx in [-3.4, 3.4]:
+		_add_trim_box(st_trim, sh_xf, Vector3(sx, 0.90, 4.32), Vector3(3.1, 0.16, 0.18), 1, 2.0)
+
+	# Garage workshop hazard stripe threshold + steel roof beam header
+	var ga_xf := Transform3D(Basis.IDENTITY, Vector3(77.5, ty, 4.2))
+	_add_trim_box(st_trim, ga_xf, Vector3(0.0, 3.66, 4.24), Vector3(10.3, 0.28, 0.20), 4, 2.2)
+	_add_trim_box(st_trim, ga_xf, Vector3(-3.8, 0.85, 4.28), Vector3(0.32, 1.65, 0.18), 6, 1.4)
+	_add_trim_box(st_trim, ga_xf, Vector3( 3.8, 0.85, 4.28), Vector3(0.32, 1.65, 0.18), 6, 1.4)
+
+	# Community Hall facade cornice & fascia + Motel fascia beam
+	var ch_xf := Transform3D(Basis(Vector3.UP, PI), Vector3(36.0, ty, 30.5))
+	_add_trim_box(st_trim, ch_xf, Vector3(0.0, 5.10, 5.08), Vector3(14.3, 0.36, 0.22), 0, 2.4)
+	var mt_y: float = WorldLayout.sample_height(66.0, -12.2)
+	var mt_xf := Transform3D(Basis.IDENTITY, Vector3(66.0, mt_y, -12.2))
+	_add_trim_box(st_trim, mt_xf, Vector3(0.0, 5.72, 4.24), Vector3(16.6, 0.28, 0.20), 3, 2.8)
+
+	# 2. Atlas-mapped street & yard props (quad 0 = wood crate, 1 = corrugated metal dumpster, 2 = concrete jersey barrier, 3 = utility electrical cabinet)
+	var atlas_crates: Array[Vector3] = [
+		Vector3(69.2, 0.38, 7.6), Vector3(70.1, 0.38, 7.6), Vector3(69.65, 1.12, 7.6),
+		Vector3(56.8, 0.38, 8.2), Vector3(82.8, 0.38, 8.4)
+	]
+	for ac in atlas_crates:
+		var gy: float = WorldLayout.sample_height(ac.x, ac.z)
+		_add_atlas_box(st_atlas, Transform3D(Basis(Vector3.UP, ac.x * 0.22), Vector3(ac.x, gy + ac.y, ac.z)), Vector3.ZERO, Vector3(0.84, 0.76, 0.84), 0, Color(0.96, 0.94, 0.90))
+
+	# Corrugated metal dumpsters (quad 1 tinted muted olive/rust/slate)
+	var dump_pts: Array[Vector3] = [Vector3(55.0, 0.72, 1.8), Vector3(83.4, 0.72, 1.8)]
+	for di in range(dump_pts.size()):
+		var dp: Vector3 = dump_pts[di]
+		var gy: float = WorldLayout.sample_height(dp.x, dp.z)
+		var dc: Color = Color(0.36, 0.48, 0.40) if di == 0 else Color(0.38, 0.44, 0.50)
+		_add_atlas_box(st_atlas, Transform3D.IDENTITY, Vector3(dp.x, gy + dp.y, dp.z), Vector3(1.92, 1.38, 1.24), 1, dc)
+
+	# Concrete jersey road barriers framing east highway entrance & garage apron (quad 2)
+	for bp in [Vector3(24.0, 0.0, 12.6), Vector3(86.2, 0.0, 12.6), Vector3(86.2, 0.0, 21.6)]:
+		var gy: float = WorldLayout.sample_height(bp.x, bp.z)
+		_add_atlas_box(st_atlas, Transform3D(Basis(Vector3.UP, 0.08 if bp.x < 50.0 else -0.06), Vector3(bp.x, gy + 0.44, bp.z)), Vector3.ZERO, Vector3(2.2, 0.88, 0.56), 2, Color(0.92, 0.90, 0.86))
+		layout.add_prop_collider(bp.x, bp.z, 0.95)
+
+	# Electrical utility cabinets mounted on Grocery, Garage & Post Office side walls (quad 3)
+	for ub in [Vector3(69.16, 1.35, 3.5), Vector3(72.34, 1.35, 5.2), Vector3(98.76, 1.35, 6.8)]:
+		var gy: float = WorldLayout.sample_height(ub.x, ub.z)
+		_add_atlas_box(st_atlas, Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(ub.x, gy + ub.y, ub.z)), Vector3.ZERO, Vector3(0.76, 1.05, 0.34), 3, Color.WHITE)
 
 static func _add_box_occluder(parent: Node3D, name_str: String, center: Vector3, size: Vector3) -> int:
 	var occ := OccluderInstance3D.new()
@@ -383,6 +585,7 @@ static func _add_committed_mesh(
 	mi.mesh = mesh
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
 	mi.visibility_range_end = 0.0 # Never cull town geometry based on origin distance
 	parent.add_child(mi)
 	return 1
