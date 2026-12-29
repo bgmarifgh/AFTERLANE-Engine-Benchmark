@@ -1,0 +1,294 @@
+name: Export Car Lab GLB & Deploy Browser Preview
+
+# Automated Godot 4.4.1 headless GLB export + Three.js browser preview for Car Lab.
+# - Does NOT build an Android APK.
+# - Does NOT modify any AFTERLANE production files or overwrite production drivable_car.gd.
+# - Exports ONLY the actual procedural vehicle from:
+#     godot/scripts/development/car_lab/charger_v2_drivable_car.gd
+# - Publishes to GitHub Pages at /car-lab/ while preserving /threejs/ and /babylonjs/.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - "godot/scripts/development/car_lab/**"
+      - "godot/scenes/development/car_lab/**"
+      - "car-lab-web/**"
+      - ".github/workflows/car-lab-pages.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: "4.4.1"
+  GODOT_STATUS: "stable"
+  PAGES_ROOT: "/AFTERLANE-Engine-Benchmark"
+  SOURCE_CAR_REL: "godot/scripts/development/car_lab/charger_v2_drivable_car.gd"
+
+jobs:
+  export-and-build:
+    name: Export Charger V2 GLB (Godot Headless) & Build Viewer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify supplied Charger V2 source exists
+        run: |
+          set -euo pipefail
+          if [ ! -f "${SOURCE_CAR_REL}" ]; then
+            echo "::error::Missing ${SOURCE_CAR_REL}. Cannot export Charger GLB without the actual source script."
+            echo "### Car Lab Export Failed — Source Missing" >> "${GITHUB_STEP_SUMMARY}"
+            echo "Expected \`${SOURCE_CAR_REL}\` on branch \`main\`. No fake replacement vehicle was exported." >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+          echo "Found source script: $(wc -l < "${SOURCE_CAR_REL}") lines"
+
+      - name: Neutralize duplicate class_name DrivableCar (runner workspace only)
+        run: |
+          set -euo pipefail
+          if grep -Eq '^[[:space:]]*class_name[[:space:]]+DrivableCar\b' "${SOURCE_CAR_REL}"; then
+            echo "::warning::${SOURCE_CAR_REL} declares class_name DrivableCar; renaming temporarily in CI runner to ChargerV2Source to prevent conflict with production drivable_car.gd."
+            sed -i -E 's/^([[:space:]]*class_name[[:space:]]+)DrivableCar\b/\1ChargerV2Source/' "${SOURCE_CAR_REL}"
+            echo "- **Note:** Temporarily renamed duplicate \`class_name DrivableCar\` to \`ChargerV2Source\` in CI workspace only." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Cache Godot 4.4.1 headless Linux binary (no export templates needed)
+        id: cache-godot-bin
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-headless
+          key: godot-${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}-linux-bin-only
+
+      - name: Download official Godot 4.4.1 Linux binary
+        if: steps.cache-godot-bin.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/godot-headless
+          BASE_URL="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-${GODOT_STATUS}"
+          curl -fSL -o /tmp/godot-headless/godot.zip "${BASE_URL}/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64.zip"
+
+      - name: Install Godot 4.4.1 binary
+        run: |
+          set -euo pipefail
+          unzip -q -o /tmp/godot-headless/godot.zip -d /tmp/godot-bin
+          sudo mv "/tmp/godot-bin/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64" /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          godot --version
+
+      - name: Import Godot project metadata and check Car Lab scripts
+        working-directory: godot
+        run: |
+          set -euo pipefail
+          godot --headless --path . --import --quit
+          godot --headless --path . --check-only --script "res://scripts/development/car_lab/charger_v2_drivable_car.gd"
+          godot --headless --path . --check-only --script "res://scripts/development/car_lab/export_charger_glb.gd"
+
+      - name: Export actual procedural Charger V2 to GLB
+        run: |
+          set -euo pipefail
+          mkdir -p car-lab-web/public/models
+          godot --headless --path godot \
+            --script "res://scripts/development/car_lab/export_charger_glb.gd" \
+            -- \
+            --out="../car-lab-web/public/models/charger_v2.glb" \
+            --diag="../car-lab-web/public/models/charger_v2_diagnostics.json" \
+            2>&1 | tee car-lab-export.log
+          test -s car-lab-web/public/models/charger_v2.glb
+
+      - name: Write GLB export summary
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo "### AFTERLANE Car Lab — Godot Headless GLB Export"
+            echo ""
+            if [ -s car-lab-web/public/models/charger_v2.glb ]; then
+              SIZE_HUMAN=$(ls -lh car-lab-web/public/models/charger_v2.glb | awk '{print $5}')
+              SHA256=$(sha256sum car-lab-web/public/models/charger_v2.glb | awk '{print $1}')
+              echo "- **GLB:** \`charger_v2.glb\` (${SIZE_HUMAN})"
+              echo "- **SHA-256:** \`${SHA256}\`"
+              echo "- **Preview URL:** \`https://bgmarifgh.github.io${PAGES_ROOT}/car-lab/\`"
+            else
+              echo "- **GLB:** NOT EXPORTED (check \`car-lab-export.log\` artifact)"
+            fi
+            if [ -f car-lab-web/public/models/charger_v2_diagnostics.json ]; then
+              echo ""
+              echo "#### Diagnostics JSON"
+              echo '```json'
+              cat car-lab-web/public/models/charger_v2_diagnostics.json
+              echo ""
+              echo '```'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload GLB export artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: car-lab-glb-export
+          path: |
+            car-lab-web/public/models/charger_v2.glb
+            car-lab-web/public/models/charger_v2_diagnostics.json
+            car-lab-export.log
+          retention-days: 14
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Type-check and build Car Lab Three.js viewer (/car-lab/)
+        working-directory: car-lab-web
+        env:
+          PAGES_BASE_PATH: "${{ env.PAGES_ROOT }}/car-lab/"
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npm run typecheck
+          npm run build
+          test -s dist/index.html
+          test -s dist/models/charger_v2.glb
+
+      - name: Build untouched Three.js benchmark (/threejs/) to keep Pages intact
+        working-directory: threejs
+        env:
+          PAGES_BASE_PATH: "${{ env.PAGES_ROOT }}/threejs/"
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Build untouched Babylon.js benchmark (/babylonjs/) to keep Pages intact
+        working-directory: babylonjs
+        env:
+          PAGES_BASE_PATH: "${{ env.PAGES_ROOT }}/babylonjs/"
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Assemble _site directory with Car Lab + existing benchmarks
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/car-lab _site/threejs _site/babylonjs
+          cp -r car-lab-web/dist/* _site/car-lab/
+          cp -r threejs/dist/* _site/threejs/
+          cp -r babylonjs/dist/* _site/babylonjs/
+          touch _site/.nojekyll
+
+          cat > _site/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+              <title>AFTERLANE — Web Previews &amp; Benchmarks</title>
+              <style>
+                * { box-sizing: border-box; }
+                body {
+                  margin: 0;
+                  min-height: 100svh;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  padding: 20px;
+                  background: #141b20;
+                  color: #e8edf2;
+                  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+                }
+                main {
+                  width: 100%;
+                  max-width: 560px;
+                  padding: 20px;
+                  border-radius: 12px;
+                  background: rgba(20, 28, 36, 0.94);
+                  border: 1px solid rgba(227, 154, 43, 0.55);
+                }
+                h1 { margin: 0 0 8px; font-size: 18px; color: #f3b84d; }
+                p { margin: 0 0 14px; font-size: 13px; line-height: 1.45; color: #c4d0da; }
+                .links { display: grid; gap: 12px; margin: 16px 0; }
+                a {
+                  display: flex;
+                  align-items: center;
+                  justify-content: space-between;
+                  min-height: 56px;
+                  padding: 12px 16px;
+                  border-radius: 10px;
+                  background: #1f2d38;
+                  border: 1px solid rgba(227, 154, 43, 0.6);
+                  color: #f4f7fa;
+                  text-decoration: none;
+                  font-size: 14px;
+                  font-weight: 700;
+                }
+                a.primary {
+                  background: #2b2418;
+                  border-color: #f3b84d;
+                }
+                .meta { font-size: 11px; color: #9db0bf; font-weight: 400; }
+              </style>
+            </head>
+            <body>
+              <main>
+                <h1>AFTERLANE — Car Lab &amp; Benchmarks</h1>
+                <p>Open the Godot-exported Charger V2 browser preview or existing WebGL 2 engine benchmarks.</p>
+                <div class="links">
+                  <a class="primary" href="./car-lab/">
+                    <span>Car Lab — Charger V2 (GLB Preview)</span>
+                    <span class="meta">/car-lab/</span>
+                  </a>
+                  <a href="./threejs/">
+                    <span>Launch Three.js Benchmark</span>
+                    <span class="meta">/threejs/</span>
+                  </a>
+                  <a href="./babylonjs/">
+                    <span>Launch Babylon.js Benchmark</span>
+                    <span class="meta">/babylonjs/</span>
+                  </a>
+                </div>
+              </main>
+            </body>
+          </html>
+          EOF
+
+      - name: Verify Pages artifact
+        run: |
+          set -euo pipefail
+          test -s _site/car-lab/index.html
+          test -s _site/car-lab/models/charger_v2.glb
+          test -s _site/threejs/index.html
+          test -s _site/babylonjs/index.html
+          grep -q "${PAGES_ROOT}/car-lab/assets/" _site/car-lab/index.html
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: export-and-build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

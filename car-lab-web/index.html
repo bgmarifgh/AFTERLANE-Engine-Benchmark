@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#14181e" />
+    <title>AFTERLANE — Car Lab 3D Preview</title>
+  </head>
+  <body>
+    <div id="viewport"></div>
+
+    <header class="top-bar">
+      <div class="brand">
+        <strong>AFTERLANE</strong>
+        <span class="badge">CAR LAB</span>
+      </div>
+      <div class="top-actions">
+        <button id="btn-diag" class="icon-btn" type="button" aria-expanded="false">Info</button>
+        <button id="btn-fullscreen" class="icon-btn" type="button">Full</button>
+      </div>
+    </header>
+
+    <div id="hint-pill" class="hint-pill">Drag: Orbit · Pinch/Wheel: Zoom · 2-Finger/Right: Pan</div>
+
+    <section id="status-banner" class="status-banner" role="status" aria-live="polite">
+      <strong id="status-title">Loading exported GLB…</strong>
+      <p id="status-detail">Fetching ./models/charger_v2.glb generated from Godot headless export.</p>
+    </section>
+
+    <aside id="tools-rail" class="tools-rail" aria-label="Studio tools">
+      <button id="btn-light" class="tool-btn" type="button">Studio</button>
+      <button id="btn-hood" class="tool-btn" type="button" disabled>Hood: N/A</button>
+      <button id="btn-grid" class="tool-btn active" type="button">Grid</button>
+      <button id="btn-spin" class="tool-btn" type="button">Spin</button>
+    </aside>
+
+    <aside id="diag-drawer" class="diag-drawer" aria-label="Model diagnostics" hidden>
+      <div class="drawer-header">
+        <strong>Model Diagnostics</strong>
+        <button id="btn-diag-close" class="mini-close" type="button" aria-label="Close diagnostics">×</button>
+      </div>
+      <pre id="diag-content">Waiting for GLB…</pre>
+    </aside>
+
+    <nav class="camera-bar" aria-label="Camera views">
+      <button class="cam-btn active" type="button" data-view="hero">3/4</button>
+      <button class="cam-btn" type="button" data-view="front">Front</button>
+      <button class="cam-btn" type="button" data-view="rear">Rear</button>
+      <button class="cam-btn" type="button" data-view="left">Left</button>
+      <button class="cam-btn" type="button" data-view="right">Right</button>
+      <button class="cam-btn" type="button" data-view="top">Top</button>
+      <button class="cam-btn" type="button" data-view="reset">Reset</button>
+    </nav>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

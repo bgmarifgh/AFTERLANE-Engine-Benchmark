@@ -69,6 +69,27 @@ The production startup scene (`run/main_scene="res://scenes/main.tscn"` in `godo
 - Hood and headlight feature support detection
 - Missing dependencies (missing source file, duplicate `class_name DrivableCar`, unresolved `res://` paths, or missing AFTERLANE helper classes)
 
+## Browser Preview (Automated Headless GLB Export → Three.js → GitHub Pages)
+
+For reviewing the Charger directly on your phone **without opening Godot Editor**:
+
+1. **Exporter:** `godot/scripts/development/car_lab/export_charger_glb.gd`
+   - Runs in Godot `4.4.1` headless mode (`GLTFDocument` + `GLTFState`).
+   - Instantiates the real `godot/scripts/development/car_lab/charger_v2_drivable_car.gd`.
+   - Preserves node hierarchy, transforms, materials, vertex colors, wheel nodes, and hood pivot (strips only runtime particles, audio, cameras, and lights).
+   - Outputs `car-lab-web/public/models/charger_v2.glb` and `car-lab-web/public/models/charger_v2_diagnostics.json`.
+   - Fails cleanly (non-zero exit) if the source script is missing or produces 0 triangles — **no fake replacement car is exported**.
+2. **Browser Viewer:** `car-lab-web/` (standalone Three.js `0.188.0` + Vite + TypeScript)
+   - Touch-friendly 360° orbit, pinch zoom, two-finger/right-drag pan, `3/4` / `Front` / `Rear` / `Left` / `Right` / `Top` / `Reset` views.
+   - Studio 3-point lighting + `RoomEnvironment` reflections, 4 lighting presets (`Studio`, `Sunset`, `Rim`, `Night`), meter-grid ground plane with soft shadows, fullscreen mode, auto-detected hood open/close toggle, turntable spin, and live Three.js + Godot diagnostics drawer.
+3. **GitHub Actions Workflow:** `.github/workflows/car-lab-pages.yml`
+   - Runs on pushes to `godot/scripts/development/car_lab/**`, `godot/scenes/development/car_lab/**`, `car-lab-web/**`, or manual **Actions → Export Car Lab GLB & Deploy Browser Preview → Run workflow**.
+   - Downloads **only** the Godot `4.4.1` Linux binary (no Android SDK, no export templates, no APK build).
+   - Temporarily renames duplicate `class_name DrivableCar` inside the CI runner copy if present.
+   - Uploads `car-lab-glb-export` artifact (`charger_v2.glb`, `charger_v2_diagnostics.json`, `car-lab-export.log`).
+   - Deploys to GitHub Pages at **`https://bgmarifgh.github.io/AFTERLANE-Engine-Benchmark/car-lab/`** while also staging untouched `/threejs/` and `/babylonjs/`.
+   - **Note:** A later push to `threejs/**` or `babylonjs/**` triggers `pages-deploy.yml`, which does not yet include `/car-lab/` (re-run `car-lab-pages.yml` to restore `/car-lab/` without touching `pages-deploy.yml`).
+
 ## Isolation Guarantees
 
 None of the following production files were modified:
@@ -79,4 +100,6 @@ None of the following production files were modified:
 - `godot/scripts/muscle_car_mesh.gd`
 - `godot/scripts/car_detail_builder.gd`
 - `godot/scripts/player_character.gd`
-- HUD, minimap, world streaming, weather, and asset files
+- `.github/workflows/godot-build.yml`, `.github/workflows/pages-deploy.yml`, `.github/workflows/web-prototypes.yml`
+- `threejs/**`, `babylonjs/**`, HUD, minimap, world streaming, weather, and asset files
+
