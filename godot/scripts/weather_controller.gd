@@ -436,6 +436,8 @@ func _push_shader_uniforms(focus_pos: Vector3) -> void:
 	if _terrain_mat != null:
 		_terrain_mat.set_shader_parameter("wetness", wetness)
 		_terrain_mat.set_shader_parameter("rain_intensity", rain_intensity)
+		_terrain_mat.set_shader_parameter("cloud_cover", cloud_cover)
+		_terrain_mat.set_shader_parameter("wind_strength", gust_mod)
 	if _water_mat != null:
 		_water_mat.set_shader_parameter("rain_intensity", rain_intensity)
 		_water_mat.set_shader_parameter("wind_strength", gust_mod)

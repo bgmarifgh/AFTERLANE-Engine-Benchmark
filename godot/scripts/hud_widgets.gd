@@ -410,3 +410,60 @@ class SpeedometerCluster:
 		var sw: float = font.get_string_size(surface_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
 		draw_string(font, Vector2((w - sw) * 0.5, h - 8.0), surface_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, COL_MUTED)
 		draw_string(font, Vector2(w - 30.0, h - 8.0), "HB", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, hb_col)
+
+
+class CompassStrip:
+	extends Control
+	## Lightweight scrolling cardinal compass bar (vector-only, zero texture cost).
+	var heading_deg: float = 0.0 # 0=N, 90=E, 180=S, 270=W
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(216, 24)
+		clip_contents = true
+
+	func set_heading(yaw_rad: float) -> void:
+		# Godot yaw=0 looks North (-Z), positive yaw turns CCW toward West (-X).
+		var deg: float = fposmod(-rad_to_deg(yaw_rad), 360.0)
+		if absf(deg - heading_deg) > 0.35 or (deg < 0.5 and heading_deg > 359.0):
+			heading_deg = deg
+			queue_redraw()
+
+	func _draw() -> void:
+		var w: float = size.x
+		var h: float = size.y
+		var cx: float = w * 0.5
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.038, 0.050, 0.062, 0.72), true)
+		draw_rect(Rect2(Vector2.ONE * 0.5, size - Vector2.ONE), Color(0.68, 0.72, 0.68, 0.28), false, 1.0)
+		var font: Font = ThemeDB.fallback_font
+		var px_per_deg: float = w / 120.0
+		var ticks: Array = [
+			[0, "N"], [45, "NE"], [90, "E"], [135, "SE"],
+			[180, "S"], [225, "SW"], [270, "W"], [315, "NW"]
+		]
+		for deg_i in range(0, 360, 15):
+			var diff: float = wrapf(float(deg_i) - heading_deg, -180.0, 180.0)
+			if absf(diff) > 64.0:
+				continue
+			var x: float = cx + diff * px_per_deg
+			var edge_a: float = clampf(1.0 - absf(diff) / 62.0, 0.12, 1.0)
+			var is_major: bool = (deg_i % 45) == 0
+			var tick_h: float = 5.0 if is_major else 3.0
+			draw_line(Vector2(x, h - 1.0), Vector2(x, h - 1.0 - tick_h), Color(0.84, 0.86, 0.80, (0.72 if is_major else 0.34) * edge_a), 1.0, true)
+		if font != null:
+			for tk in ticks:
+				var td: float = float(tk[0])
+				var lbl: String = str(tk[1])
+				var diff: float = wrapf(td - heading_deg, -180.0, 180.0)
+				if absf(diff) > 58.0:
+					continue
+				var x: float = cx + diff * px_per_deg
+				var edge_a: float = clampf(1.0 - absf(diff) / 56.0, 0.18, 1.0)
+				var is_card: bool = lbl.length() == 1
+				var fsz: int = 10 if is_card else 8
+				var col: Color = Color(0.96, 0.68, 0.24, edge_a) if lbl == "N" else (Color(0.95, 0.94, 0.90, edge_a) if is_card else Color(0.70, 0.74, 0.72, edge_a * 0.85))
+				var tw: float = font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
+				draw_string(font, Vector2(x - tw * 0.5, 13.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, col)
+		# Center amber reference chevron
+		draw_colored_polygon(PackedVector2Array([Vector2(cx - 4.0, 0.0), Vector2(cx + 4.0, 0.0), Vector2(cx, 5.0)]), Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.96))
+

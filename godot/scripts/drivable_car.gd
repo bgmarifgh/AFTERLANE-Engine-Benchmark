@@ -11,7 +11,7 @@ extends Node3D
 
 const WHEEL_RADIUS: float = MuscleCarMesh.WHEEL_R
 const WHEEL_WIDTH_FRONT: float = 0.24
-const WHEEL_WIDTH_REAR: float = 0.30
+const WHEEL_WIDTH_REAR: float = 0.33
 const WHEELBASE_HALF: float = MuscleCarMesh.WB_HALF
 const TRACK_HALF_FRONT: float = MuscleCarMesh.TRACK_F
 const TRACK_HALF_REAR: float = MuscleCarMesh.TRACK_R
@@ -175,16 +175,17 @@ func _build_visual_car() -> void:
 	_chassis_pivot.name = "ChassisPivot"
 	add_child(_chassis_pivot)
 
-	# Classic American muscle clearcoat palette: deep metallic obsidian-gunmetal + silver twin stripes
-	_body_mat = _make_car_mat(Color(0.14, 0.17, 0.21), 0.28, 0.68, true, true)
+	# 1970 Dodge Charger R/T palette: jet-black metallic clearcoat + satin-matte black bumblebee stripe
+	_body_mat = _make_car_mat(Color(0.055, 0.058, 0.065), 0.18, 0.72, true, true)
 	_body_mat.clearcoat_enabled = true
-	_body_mat.clearcoat = 0.85
-	_body_mat.clearcoat_roughness = 0.16
-	_stripe_mat = _make_car_mat(Color(0.76, 0.78, 0.80), 0.34, 0.56, true, false)
-	_body_dark_mat = _make_car_mat(Color(0.10, 0.11, 0.13), 0.52, 0.36, false, false)
-	_trim_mat = _make_car_mat(Color(0.09, 0.09, 0.10), 0.78, 0.18, false, false)
-	_chrome_mat = _make_car_mat(Color(0.84, 0.86, 0.88), 0.16, 0.94, true, false)
+	_body_mat.clearcoat = 1.0
+	_body_mat.clearcoat_roughness = 0.07
+	_stripe_mat = _make_car_mat(Color(0.065, 0.065, 0.070), 0.78, 0.12, true, false)
+	_body_dark_mat = _make_car_mat(Color(0.08, 0.085, 0.095), 0.48, 0.38, false, false)
+	_trim_mat = _make_car_mat(Color(0.07, 0.07, 0.08), 0.76, 0.20, false, false)
+	_chrome_mat = _make_car_mat(Color(0.88, 0.90, 0.92), 0.12, 0.96, true, false)
 	_dirt_mat = _make_car_mat(Color(0.24, 0.20, 0.16), 0.95, 0.04, false, false)
+	var scoop_red_mat := _make_car_mat(Color(0.76, 0.08, 0.06), 0.26, 0.24, false, false)
 	var rust_mat := _make_car_mat(Color(0.34, 0.20, 0.13), 0.90, 0.14, false, false)
 	var int_mat := _make_car_mat(Color(0.11, 0.10, 0.10), 0.92, 0.04, false, false)
 	var seat_mat := _make_car_mat(Color(0.17, 0.14, 0.13), 0.88, 0.02, false, false)
@@ -231,15 +232,31 @@ func _build_visual_car() -> void:
 		_add_box(_chassis_pivot, Vector3(sx * 1.08, 0.91, -0.58), Vector3(0.14, 0.045, 0.05), _body_dark_mat, false)
 		_add_cyl(_chassis_pivot, Vector3(sx * 1.15, 0.935, -0.58), 0.062, 0.050, 0.15, 10, _body_mat, false).rotation.x = PI * 0.5
 		_add_cyl(_chassis_pivot, Vector3(sx * 1.15, 0.935, -0.505), 0.056, 0.056, 0.012, 10, _chrome_mat, false).rotation.x = PI * 0.5
+		# Chrome beltline drip molding & crimson R/T front fender badge
+		_add_box(_chassis_pivot, Vector3(sx * 1.022, 0.855, -0.05), Vector3(0.016, 0.018, 2.38), _chrome_mat, false)
+		_add_box(_chassis_pivot, Vector3(sx * 1.030, 0.71, -1.24), Vector3(0.014, 0.046, 0.15), scoop_red_mat, false)
 		# Front fender amber marker lamp & rear red side marker lamp
 		var f_ind_m: StandardMaterial3D = _ind_left_mat if sx < 0.0 else _ind_right_mat
 		_add_box(_chassis_pivot, Vector3(sx * 1.01, 0.54, -1.96), Vector3(0.025, 0.048, 0.14), f_ind_m, false)
 		_add_box(_chassis_pivot, Vector3(sx * 1.06, 0.58,  1.96), Vector3(0.025, 0.048, 0.14), _taillight_mat, false)
 
-	# Hood power-dome twin intake scoops, chrome hood pins & rear quarter fuel cap
-	for sx in [-0.15, 0.15]:
-		_add_box(_chassis_pivot, Vector3(sx, 0.945, -1.36), Vector3(0.18, 0.075, 0.56), _body_dark_mat, false).rotation.x = deg_to_rad(3.5)
-		_add_box(_chassis_pivot, Vector3(sx, 0.935, -1.64), Vector3(0.15, 0.052, 0.04), well_mat, false)
+	# Exposed chrome Roots-style supercharger blower, snout, pulleys, belt & crimson bug-catcher scoop
+	_add_box(_chassis_pivot, Vector3(0.0, 0.94, -1.36), Vector3(0.56, 0.08, 0.64), _body_dark_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.0, 1.07, -1.36), Vector3(0.42, 0.20, 0.52), _chrome_mat, true)
+	for fin_z in [-1.54, -1.45, -1.36, -1.27, -1.18]:
+		_add_box(_chassis_pivot, Vector3(0.0, 1.07, fin_z), Vector3(0.455, 0.024, 0.026), _trim_mat, false)
+	# Blower front snout, dual ribbed pulleys & drive belt
+	_add_cyl(_chassis_pivot, Vector3(0.0, 1.06, -1.68), 0.056, 0.064, 0.18, 12, _chrome_mat, false).rotation.x = PI * 0.5
+	_add_cyl(_chassis_pivot, Vector3(0.0, 1.06, -1.78), 0.084, 0.084, 0.048, 14, _chrome_mat, false).rotation.x = PI * 0.5
+	_add_cyl(_chassis_pivot, Vector3(0.0, 0.89, -1.78), 0.068, 0.068, 0.046, 12, _chrome_mat, false).rotation.x = PI * 0.5
+	_add_box(_chassis_pivot, Vector3(0.0, 0.975, -1.78), Vector3(0.155, 0.18, 0.036), _trim_mat, false)
+	# Bug-catcher intake scoop with triple crimson butterfly valves & dual fuel rails
+	_add_box(_chassis_pivot, Vector3(0.0, 1.24, -1.37), Vector3(0.44, 0.13, 0.48), _chrome_mat, true)
+	_add_box(_chassis_pivot, Vector3(0.0, 1.24, -1.615), Vector3(0.40, 0.105, 0.028), well_mat, false)
+	for bx in [-0.125, 0.0, 0.125]:
+		_add_cyl(_chassis_pivot, Vector3(bx, 1.24, -1.630), 0.044, 0.044, 0.014, 12, scoop_red_mat, false).rotation.x = PI * 0.5
+	for rx in [-0.235, 0.235]:
+		_add_cyl(_chassis_pivot, Vector3(rx, 1.15, -1.36), 0.014, 0.014, 0.46, 8, scoop_red_mat, false).rotation.x = PI * 0.5
 	for sx in [-0.56, 0.56]:
 		_add_cyl(_chassis_pivot, Vector3(sx, 0.845, -2.02), 0.026, 0.026, 0.016, 8, _chrome_mat, false)
 	_add_cyl(_chassis_pivot, Vector3(0.88, 0.835, 1.56), 0.068, 0.068, 0.024, 12, _chrome_mat, false).rotation.z = PI * 0.5
@@ -249,12 +266,16 @@ func _build_visual_car() -> void:
 	_add_box(_chassis_pivot, Vector3( 0.28, 0.915, -0.84), Vector3(0.44, 0.018, 0.018), _trim_mat, false).rotation.z = deg_to_rad(-5.0)
 	_add_cyl(_chassis_pivot, Vector3(0.76, 1.15, -0.94), 0.005, 0.008, 0.54, 6, _chrome_mat, false).rotation.x = deg_to_rad(-14.0)
 
-	# 2. Aggressive Recessed Front Fascia: Deep Grille, Quad Round Headlamps, Chrome Bumper & Chin Spoiler
-	_add_box(_chassis_pivot, Vector3(0.0, 0.60, -2.17), Vector3(1.64, 0.30, 0.14), well_mat, false)
+	# 2. Blackout Hideaway Grille with Full-Width Chrome Surround & Red R/T Badge
+	_add_box(_chassis_pivot, Vector3(0.0, 0.60, -2.17), Vector3(1.66, 0.31, 0.14), well_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.0, 0.755, -2.235), Vector3(1.68, 0.026, 0.04), _chrome_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.0, 0.445, -2.235), Vector3(1.68, 0.026, 0.04), _chrome_mat, false)
+	for sx in [-0.835, 0.835]:
+		_add_box(_chassis_pivot, Vector3(sx, 0.60, -2.235), Vector3(0.028, 0.32, 0.04), _chrome_mat, false)
 	for gy in [0.51, 0.57, 0.63, 0.69]:
-		_add_box(_chassis_pivot, Vector3(0.0, gy, -2.23), Vector3(1.58, 0.016, 0.025), _trim_mat, false)
-	# Center vertical grille divider & subtle muscle badge bar
-	_add_box(_chassis_pivot, Vector3(0.0, 0.60, -2.24), Vector3(0.04, 0.29, 0.03), _chrome_mat, false)
+		_add_box(_chassis_pivot, Vector3(0.0, gy, -2.23), Vector3(1.60, 0.015, 0.024), _trim_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.0, 0.60, -2.24), Vector3(0.036, 0.29, 0.03), _chrome_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.46, 0.60, -2.245), Vector3(0.11, 0.048, 0.018), scoop_red_mat, false)
 	# Chrome wraparound front bumper + bumperettes + lower chin air dam
 	_add_box(_chassis_pivot, Vector3(0.0, 0.41, -2.31), Vector3(1.86, 0.14, 0.16), _chrome_mat, true)
 	_add_box(_chassis_pivot, Vector3(0.0, 0.30, -2.20), Vector3(1.70, 0.11, 0.24), _trim_mat, false)
@@ -270,17 +291,19 @@ func _build_visual_car() -> void:
 			ln.rotation.x = PI * 0.5
 		_add_box(_chassis_pivot, Vector3(sx * 0.64, 0.33, -2.31), Vector3(0.18, 0.055, 0.03), ind_mat, false)
 
-	# 3. Classic Recessed Rear Panel: Full-Width Triple-Bar Taillights, Chrome Bumper & Quad Exhausts
-	_add_box(_chassis_pivot, Vector3(0.0, 0.67, 2.24), Vector3(1.66, 0.24, 0.10), well_mat, false)
+	# 3. 1970 Charger R/T Full-Width Horizontal Taillight Bar, Chrome Frame & Quad Exhausts
+	_add_box(_chassis_pivot, Vector3(0.0, 0.67, 2.24), Vector3(1.68, 0.24, 0.10), well_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.0, 0.775, 2.295), Vector3(1.64, 0.024, 0.032), _chrome_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.0, 0.575, 2.295), Vector3(1.64, 0.024, 0.032), _chrome_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.0, 0.675, 2.302), Vector3(1.50, 0.135, 0.020), _taillight_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.0, 0.675, 2.312), Vector3(0.055, 0.145, 0.018), _chrome_mat, false)
 	_add_box(_chassis_pivot, Vector3(0.0, 0.44, 2.33), Vector3(1.86, 0.16, 0.16), _chrome_mat, true)
-	_add_box(_chassis_pivot, Vector3(0.0, 0.67, 2.295), Vector3(0.38, 0.15, 0.022), plate_mat, false)
+	_add_box(_chassis_pivot, Vector3(0.0, 0.44, 2.412), Vector3(0.38, 0.14, 0.022), plate_mat, false)
 	for sx in [-1.0, 1.0]:
 		var r_ind_m: StandardMaterial3D = _ind_left_mat if sx < 0.0 else _ind_right_mat
-		# Triple classic vertical muscle taillight bars (Dodge/Mustang heritage!)
-		for k in range(3):
-			var tx: float = sx * (0.44 + float(k) * 0.135)
-			_add_box(_chassis_pivot, Vector3(tx, 0.68, 2.292), Vector3(0.088, 0.165, 0.028), _chrome_mat, false)
-			_add_box(_chassis_pivot, Vector3(tx, 0.68, 2.304), Vector3(0.068, 0.140, 0.020), _taillight_mat if k < 2 else r_ind_m, false)
+		# Outer amber turn insets & chrome side frame caps
+		_add_box(_chassis_pivot, Vector3(sx * 0.815, 0.675, 2.295), Vector3(0.026, 0.20, 0.032), _chrome_mat, false)
+		_add_box(_chassis_pivot, Vector3(sx * 0.72, 0.675, 2.313), Vector3(0.11, 0.115, 0.018), r_ind_m, false)
 		# Reverse lamp inset under rear bumper
 		_add_box(_chassis_pivot, Vector3(sx * 0.46, 0.34, 2.30), Vector3(0.14, 0.06, 0.025), _reverse_mat, false)
 		# Quad chrome exhaust tips (dual pipes each side!)
@@ -577,11 +600,11 @@ func apply_weather(wetness: float, rain_intensity: float) -> void:
 	_rain_intensity = clampf(rain_intensity, 0.0, 1.0)
 	if _body_mat != null:
 		var d: float = lerpf(1.0, 0.78, _wetness)
-		_body_mat.albedo_color = Color(0.14 * d, 0.17 * d, 0.21 * d)
-		_body_mat.roughness = lerpf(0.28, 0.09, _wetness)
-		_body_mat.clearcoat_roughness = lerpf(0.16, 0.04, _wetness)
+		_body_mat.albedo_color = Color(0.055 * d, 0.058 * d, 0.065 * d)
+		_body_mat.roughness = lerpf(0.18, 0.07, _wetness)
+		_body_mat.clearcoat_roughness = lerpf(0.07, 0.025, _wetness)
 	if _stripe_mat != null:
-		_stripe_mat.roughness = lerpf(0.34, 0.12, _wetness)
+		_stripe_mat.roughness = lerpf(0.78, 0.28, _wetness)
 	if _trim_mat != null:
 		_trim_mat.roughness = lerpf(0.78, 0.26, _wetness)
 	if _tire_mat != null:

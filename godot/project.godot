@@ -1,15 +1,15 @@
 ; Engine configuration file.
-; AFTERLANE — v0.12.0-overhaul Major Visual & Gameplay Overhaul (Godot 4.4.1, GL Compatibility)
+; AFTERLANE — v0.13.0-pipeline Graphics Pipeline, Optimization & HUD Overhaul (Godot 4.4.1, GL Compatibility)
 ; Target: Redmi Note 7 Pro (Snapdragon 675 / Adreno 612 / Android 10 / ARM64)
-; NOTE: Muscle car, FK-solved driver pose, redesigned HUD, void-free minimap, enriched world; Redmi validation pending.
+; NOTE: PBR ORM asphalt, selective static occluders, ReflectionProbe, restrained bloom, Charger R/T supercharger, AudioManager, compass, 8-scenario profiler; Redmi validation pending.
 
 config_version=5
 
 [application]
 
 config/name="AFTERLANE"
-config/description="AFTERLANE v0.12.0-overhaul — Detailed classic American muscle car, FK-solved seated driver pose, redesigned mobile driving & walking HUD, void-free minimap atlas, and enriched Millbrook, Oakridge Farms, Westgate Depot, and outer 2 km streamed sectors."
-config/version="0.12.0-overhaul"
+config/description="AFTERLANE v0.13.0-pipeline — PBR normal+ORM asphalt, selective static occlusion culling, ReflectionProbe, toggleable restrained bloom, 1970 Charger R/T supercharger, AudioManager + ObjectPool, top compass strip, district minimap labels, and 8-scenario profiler."
+config/version="0.13.0-pipeline"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"
@@ -43,5 +43,5 @@ lights_and_shadows/directional_shadow/size=1024
 lights_and_shadows/directional_shadow/size.mobile=512
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=0
 anti_aliasing/quality/msaa_3d=0
-occlusion_culling/use_occlusion_culling=false
+occlusion_culling/use_occlusion_culling=true
 environment/defaults/default_clear_color=Color(0.24, 0.28, 0.33, 1)

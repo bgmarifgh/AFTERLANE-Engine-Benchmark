@@ -79,6 +79,7 @@ func setup(
 	_far_tree_mat.vertex_color_use_as_albedo = true
 	_far_tree_mat.roughness = 0.98
 	_far_tree_mat.metallic = 0.0
+	_far_tree_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_far_tree_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
 
 	_ruin_mat = StandardMaterial3D.new()
@@ -108,35 +109,49 @@ func setup(
 	peak_loaded_sectors = maxi(peak_loaded_sectors, _sectors.size())
 
 func _build_far_tree_impostor_mesh() -> ArrayMesh:
-	## Ultra-lightweight 10-tri pine/broadleaf silhouette cone+trunk for FAR sectors (0 textures, 0 shadows).
+	## Crossed 3-plane double-sided silhouette impostor (0/60/120 deg) for FAR sectors (~18 tris, 0 textures, 0 shadows).
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var bark_c := Color(0.28, 0.22, 0.17)
-	var crown_lo := Color(0.16, 0.22, 0.13)
-	var crown_hi := Color(0.24, 0.31, 0.18)
-	var sides: int = 5
-	var r_bot: float = 2.4
-	var y_bot: float = 1.6
-	var y_top: float = 9.2
-	var apex := Vector3(0.0, y_top, 0.0)
-	for i in range(sides):
-		var a0: float = float(i) * TAU / float(sides)
-		var a1: float = float(i + 1) * TAU / float(sides)
-		var p0 := Vector3(cos(a0) * r_bot, y_bot, sin(a0) * r_bot)
-		var p1 := Vector3(cos(a1) * r_bot, y_bot, sin(a1) * r_bot)
-		st.set_color(crown_lo); st.add_vertex(p0)
+	var bark_lo := Color(0.24, 0.18, 0.14)
+	var bark_hi := Color(0.32, 0.25, 0.19)
+	var crown_lo := Color(0.12, 0.18, 0.10)
+	var crown_mid := Color(0.19, 0.27, 0.15)
+	var crown_hi := Color(0.28, 0.36, 0.20)
+	var planes: Array[float] = [0.0, PI / 3.0, 2.0 * PI / 3.0]
+	for ang in planes:
+		var dx: float = cos(ang)
+		var dz: float = sin(ang)
+		var w0: float = 2.65
+		var w1: float = 1.65
+		var y0: float = 1.55
+		var y1: float = 5.4
+		var y2: float = 9.4
+		var l0 := Vector3(-dx * w0, y0, -dz * w0)
+		var r0 := Vector3( dx * w0, y0,  dz * w0)
+		var l1 := Vector3(-dx * w1, y1, -dz * w1)
+		var r1 := Vector3( dx * w1, y1,  dz * w1)
+		var apex := Vector3(0.0, y2, 0.0)
+		st.set_color(crown_lo); st.add_vertex(l0)
+		st.set_color(crown_mid); st.add_vertex(l1)
+		st.set_color(crown_lo); st.add_vertex(r0)
+		st.set_color(crown_mid); st.add_vertex(l1)
+		st.set_color(crown_mid); st.add_vertex(r1)
+		st.set_color(crown_lo); st.add_vertex(r0)
+		st.set_color(crown_mid); st.add_vertex(l1)
 		st.set_color(crown_hi); st.add_vertex(apex)
-		st.set_color(crown_lo); st.add_vertex(p1)
-	# Simple trunk prism (3 tris side)
-	for i in range(3):
-		var a0: float = float(i) * TAU / 3.0
-		var a1: float = float(i + 1) * TAU / 3.0
-		var b0 := Vector3(cos(a0) * 0.36, 0.0, sin(a0) * 0.36)
-		var b1 := Vector3(cos(a1) * 0.36, 0.0, sin(a1) * 0.36)
-		var t0 := Vector3(cos(a0) * 0.26, 2.2, sin(a0) * 0.26)
-		st.set_color(bark_c); st.add_vertex(b0)
-		st.set_color(bark_c); st.add_vertex(t0)
-		st.set_color(bark_c); st.add_vertex(b1)
+		st.set_color(crown_mid); st.add_vertex(r1)
+		if ang < 1.5:
+			var tw: float = 0.34
+			var b0 := Vector3(-dx * tw, 0.0, -dz * tw)
+			var b1 := Vector3( dx * tw, 0.0,  dz * tw)
+			var t0 := Vector3(-dx * (tw * 0.72), 2.1, -dz * (tw * 0.72))
+			var t1 := Vector3( dx * (tw * 0.72), 2.1,  dz * (tw * 0.72))
+			st.set_color(bark_lo); st.add_vertex(b0)
+			st.set_color(bark_hi); st.add_vertex(t0)
+			st.set_color(bark_lo); st.add_vertex(b1)
+			st.set_color(bark_hi); st.add_vertex(t0)
+			st.set_color(bark_hi); st.add_vertex(t1)
+			st.set_color(bark_lo); st.add_vertex(b1)
 	st.generate_normals()
 	return st.commit()
 

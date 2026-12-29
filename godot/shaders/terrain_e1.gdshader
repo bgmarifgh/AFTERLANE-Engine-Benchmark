@@ -22,6 +22,8 @@ uniform float road_center_z = 14.0;
 uniform float road_half_width = 3.2;
 uniform float wetness = 0.0;
 uniform float rain_intensity = 0.0;
+uniform float cloud_cover = 0.14;
+uniform float wind_strength = 0.22;
 
 varying vec3 v_world_pos;
 
@@ -119,6 +121,12 @@ void fragment() {
 	float absorb = mix(0.84, 0.62, clamp(w_road + w_dirt * 0.85 + w_rock * 0.6, 0.0, 1.0));
 	col *= mix(1.0, absorb, wet);
 	col = mix(col, col * 0.72 + vec3(0.05, 0.06, 0.08), puddle_mask * 0.65);
+
+	// Subtle drifting cloud-shadow dappling driven by weather cloud_cover & wind_strength (0 extra samplers)
+	float cloud_drift = TIME * (0.012 + clamp(wind_strength, 0.0, 1.5) * 0.018);
+	float cloud_n = vnoise(wp * 0.016 + vec2(cloud_drift, cloud_drift * 0.55));
+	float cloud_shd = mix(1.0, 0.78, smoothstep(0.38, 0.76, cloud_n) * clamp(cloud_cover, 0.0, 1.0) * 0.82);
+	col *= cloud_shd;
 
 	ALBEDO = col;
 

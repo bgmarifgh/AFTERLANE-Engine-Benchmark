@@ -136,11 +136,17 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	var dirt_tex := MeshFactory.load_tex("dirt_albedo.jpg")
 	var rock_tex := MeshFactory.load_tex("rock_albedo.jpg")
 	var asphalt_tex := _load_town_tex("asphalt_town_albedo.jpg")
+	var asphalt_n := _load_town_tex("asphalt_town_normal.jpg")
+	var asphalt_orm := _load_town_tex("asphalt_town_orm.png")
 	var siding_tex := _load_town_tex("siding_albedo.jpg")
 	var brick_tex := _load_town_tex("brick_albedo.jpg")
 
 	var mat_conc := _make_tex_mat(concrete_tex, concrete_n, 0.94, 0.0)
-	var mat_asph := _make_tex_mat(asphalt_tex, null, 0.92, 0.0)
+	var mat_asph := _make_tex_mat(asphalt_tex, asphalt_n, 0.90, 0.0)
+	if asphalt_orm != null:
+		mat_asph.orm_texture = asphalt_orm
+		mat_asph.ao_enabled = true
+		mat_asph.ao_light_affect = 0.45
 	var mat_metal := _make_tex_mat(rust_tex, rust_n, 0.72, 0.34)
 	var mat_wood := _make_tex_mat(wood_tex, wood_n, 0.92, 0.0)
 	var mat_side := _make_tex_mat(siding_tex, wood_n, 0.92, 0.0)
@@ -187,7 +193,7 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	# Commit static batched district meshes (shadow casting limited to primary structures!)
 	var meshes_created: int = 0
 	meshes_created += _add_committed(root, "E4Concrete", st_conc, mat_conc, false, true)
-	meshes_created += _add_committed(root, "E4Asphalt", st_asph, mat_asph, false, false)
+	meshes_created += _add_committed(root, "E4Asphalt", st_asph, mat_asph, false, true)
 	meshes_created += _add_committed(root, "E4IndustrialMetal", st_metal, mat_metal, true, true)
 	meshes_created += _add_committed(root, "E4TimberStructures", st_wood, mat_wood, true, true)
 	meshes_created += _add_committed(root, "E4FarmSiding", st_side, mat_side, true, true)
@@ -208,6 +214,51 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	_add_proc_sign(root, "SignBridge", "BRIDGE", Vector3(-13.8, WorldLayout.sample_height(-13.8, 9.4) + 1.65, 9.4), Vector2(2.2, 0.75), -PI * 0.5, Color(0.76, 0.56, 0.16), Color(0.10, 0.10, 0.10))
 	_add_proc_sign(root, "SignDepotDir", "DEPOT", Vector3(-62.0, WorldLayout.sample_height(-62.0, 15.6) + 1.55, 15.6), Vector2(1.9, 0.65), PI * 0.5, Color(0.18, 0.32, 0.24), Color(0.92, 0.92, 0.88))
 
+	# 7. Selective static BoxOccluder3D instances (never seal open factory/barn doorways!)
+	var iy: float = WorldLayout.IND_TARGET_ELEV
+	var fy: float = WorldLayout.FARM_TARGET_ELEV
+	var occ_count: int = 0
+	occ_count += TownBuilder._add_box_occluder(root, "Occ_WarehouseNorth", Vector3(-56.0, iy + 2.75, -28.0), Vector3(13.4, 4.9, 8.4))
+	occ_count += TownBuilder._add_box_occluder(root, "Occ_FactoryBackWall", Vector3(-82.0, iy + 3.0, -30.0), Vector3(19.6, 5.8, 0.35))
+	occ_count += TownBuilder._add_box_occluder(root, "Occ_FactoryWestWall", Vector3(-92.0, iy + 3.0, -24.0), Vector3(0.35, 5.8, 11.6))
+	occ_count += TownBuilder._add_box_occluder(root, "Occ_BarnBackWall", Vector3(-87.0, fy + 2.4, 48.0), Vector3(0.35, 4.6, 9.6))
+
+	# 8. Red industrial aviation/hazard warning beacons (Westgate silos & gantry crane)
+	var warn_mat := StandardMaterial3D.new()
+	warn_mat.albedo_color = Color(0.95, 0.22, 0.16)
+	warn_mat.emission_enabled = true
+	warn_mat.emission = Color(1.0, 0.18, 0.10)
+	warn_mat.emission_energy_multiplier = 0.25
+	warn_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var beacon_mesh := SphereMesh.new()
+	beacon_mesh.radius = 0.24; beacon_mesh.height = 0.48; beacon_mesh.radial_segments = 6; beacon_mesh.rings = 3
+	var beacon_pts: Array[Vector3] = [
+		Vector3(-97.5, iy + 7.2 + 1.40, -18.0),
+		Vector3(-97.5, iy + 8.4 + 1.40, -11.5),
+		Vector3(-97.5, iy + 7.2 + 1.40, -5.0),
+		Vector3(-52.2, iy + 9.65, -13.0)
+	]
+	for bi in range(beacon_pts.size()):
+		var b_mi := MeshInstance3D.new()
+		b_mi.name = "WarningBeacon_%d" % bi
+		b_mi.mesh = beacon_mesh
+		b_mi.material_override = warn_mat
+		b_mi.position = beacon_pts[bi]
+		b_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(b_mi)
+
+	# 9. Single shadowless warm interior fill light inside enterable Main Factory Hall
+	var fac_light := OmniLight3D.new()
+	fac_light.name = "FactoryInteriorFillLight"
+	fac_light.position = Vector3(-82.0, iy + 4.8, -24.0)
+	fac_light.light_color = Color(1.0, 0.78, 0.48)
+	fac_light.light_energy = 0.0
+	fac_light.omni_range = 14.5
+	fac_light.omni_attenuation = 1.35
+	fac_light.shadow_enabled = false
+	fac_light.visible = false
+	root.add_child(fac_light)
+
 	return {
 		"instantiated": meshes_created >= 8 and water_ok,
 		"meshes_created": meshes_created,
@@ -218,6 +269,9 @@ static func build_e4(parent: Node3D, layout: WorldLayout) -> Dictionary:
 		"bridges": 3,
 		"bank_detail_nodes": bank_nodes,
 		"total_e4_buildings": ind_count + farm_count,
+		"occluder_count": occ_count,
+		"warn_light_mat": warn_mat,
+		"interior_lights": [fac_light],
 		"wind_foliage_mats": [weed_wind_mat] if weed_wind_mat is ShaderMaterial else [],
 		"wet_mats": [
 			{"mat": mat_asph, "wet_rough": 0.24, "darken": 0.64},

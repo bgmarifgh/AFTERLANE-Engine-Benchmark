@@ -21,6 +21,9 @@ signal recover_vehicle_pressed
 signal weather_cycle_pressed
 signal indicator_pressed(mode: int)
 signal toggle_effects_pressed
+signal toggle_bloom_pressed
+signal toggle_reflections_pressed
+signal hud_scale_changed(scale: float)
 
 var move_vector: Vector2 = Vector2.ZERO
 var sprint_active: bool = false
@@ -63,8 +66,9 @@ var _settings_btn: Button
 var _settings_open: bool = false
 var _steer_sens_btn: Button
 
-# Top-center minimal location / environment pill & feedback
+# Top-center minimal location / environment pill, compass strip & feedback
 var _clock_label: Label
+var _compass_strip: HudWidgets.CompassStrip
 var _toast_label: Label
 var _toast_timer: float = 0.0
 var _prompt_label: Label
@@ -117,6 +121,11 @@ var _wx_btn: Button
 var _qual_btn: Button
 var _bench_btn: Button
 var _fx_btn: Button
+var _bloom_btn: Button
+var _refl_btn: Button
+var _hud_scale_btn: Button
+const HUD_SCALE_STEPS: Array[float] = [0.85, 1.0, 1.15]
+var _hud_scale_idx: int = 1
 
 # Upper-right minimap
 var minimap: Minimap
@@ -286,7 +295,7 @@ func _build_ui() -> void:
 	_metrics_panel.add_child(mbox)
 
 	var mtitle := Label.new()
-	mtitle.text = "AFTERLANE v0.12.0-overhaul · BENCHMARK"
+	mtitle.text = "AFTERLANE v0.13.0-pipeline · BENCHMARK"
 	mtitle.add_theme_font_size_override("font_size", 10)
 	mtitle.modulate = COL_ACCENT
 	mbox.add_child(mtitle)
@@ -321,15 +330,15 @@ func _build_ui() -> void:
 	_fps_chip_label.text = "FPS --"
 	_fps_chip.add_child(_fps_chip_label)
 
-	# --- TOP-CENTER: Minimal Location / Environment Pill + Toast ---
+	# --- TOP-CENTER: Minimal Location / Environment Pill + Scrolling Compass + Toast ---
 	var clock_panel := PanelContainer.new()
 	clock_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	clock_panel.offset_left = -152
 	clock_panel.offset_right = 152
 	clock_panel.offset_top = 12
-	clock_panel.offset_bottom = 40
+	clock_panel.offset_bottom = 36
 	clock_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	clock_panel.add_theme_stylebox_override("panel", _make_panel_style(COL_SURFACE, COL_BORDER, 14, 5))
+	clock_panel.add_theme_stylebox_override("panel", _make_panel_style(COL_SURFACE, COL_BORDER, 12, 4))
 	root.add_child(clock_panel)
 
 	_clock_label = Label.new()
@@ -339,12 +348,21 @@ func _build_ui() -> void:
 	_clock_label.text = "Clearing · 07:26 · Clear"
 	clock_panel.add_child(_clock_label)
 
+	_compass_strip = HudWidgets.CompassStrip.new()
+	_compass_strip.name = "CompassStrip"
+	_compass_strip.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_compass_strip.offset_left = -108
+	_compass_strip.offset_right = 108
+	_compass_strip.offset_top = 40
+	_compass_strip.offset_bottom = 64
+	root.add_child(_compass_strip)
+
 	_toast_label = Label.new()
 	_toast_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_toast_label.offset_left = -210
 	_toast_label.offset_right = 210
-	_toast_label.offset_top = 46
-	_toast_label.offset_bottom = 68
+	_toast_label.offset_top = 68
+	_toast_label.offset_bottom = 90
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_label.add_theme_font_size_override("font_size", 12)
 	_toast_label.modulate = Color(0.98, 0.84, 0.44)
@@ -437,7 +455,7 @@ func _build_ui() -> void:
 	_settings_panel.offset_left = -222
 	_settings_panel.offset_right = -222
 	_settings_panel.offset_top = 52
-	_settings_panel.offset_bottom = 326
+	_settings_panel.offset_bottom = 384
 	_settings_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_settings_panel.visible = false
 	_settings_panel.add_theme_stylebox_override("panel", _make_panel_style(COL_SURFACE_STRONG, Color(0.92, 0.66, 0.22, 0.48), 12, 8))
@@ -500,6 +518,19 @@ func _build_ui() -> void:
 	var perf_btn := _make_button("Perf", Vector2(52, 48), 8)
 	_register_button(perf_btn, _toggle_perf_panel, "perf")
 	r3.add_child(perf_btn)
+
+	var r4 := HBoxContainer.new()
+	r4.add_theme_constant_override("separation", 6)
+	set_col.add_child(r4)
+	_bloom_btn = _make_button("Bloom:ON", Vector2(68, 48), 8)
+	_register_button(_bloom_btn, func(): toggle_bloom_pressed.emit(), "bloom_toggle")
+	r4.add_child(_bloom_btn)
+	_refl_btn = _make_button("Refl:ON", Vector2(62, 48), 8)
+	_register_button(_refl_btn, func(): toggle_reflections_pressed.emit(), "refl_toggle")
+	r4.add_child(_refl_btn)
+	_hud_scale_btn = _make_button("HUD:100%", Vector2(64, 48), 8)
+	_register_button(_hud_scale_btn, _cycle_hud_scale, "hud_scale")
+	r4.add_child(_hud_scale_btn)
 
 	# --- CENTER: Crosshair (FP only) & Contextual Prompt ---
 	_crosshair = ColorRect.new()
@@ -951,6 +982,38 @@ func set_indicator_visual(mode: int, blink_on: bool) -> void:
 func set_effects_label(enabled: bool) -> void:
 	if _fx_btn != null:
 		_fx_btn.text = "FX:ON" if enabled else "FX:OFF"
+
+func set_bloom_label(enabled: bool) -> void:
+	if _bloom_btn != null:
+		_bloom_btn.text = "Bloom:ON" if enabled else "Bloom:OFF"
+
+func set_reflections_label(enabled: bool) -> void:
+	if _refl_btn != null:
+		_refl_btn.text = "Refl:ON" if enabled else "Refl:OFF"
+
+func set_compass_heading(yaw_rad: float) -> void:
+	if _compass_strip != null:
+		_compass_strip.set_heading(yaw_rad)
+
+func _cycle_hud_scale() -> void:
+	_hud_scale_idx = (_hud_scale_idx + 1) % HUD_SCALE_STEPS.size()
+	var sc: float = HUD_SCALE_STEPS[_hud_scale_idx]
+	if _hud_scale_btn != null:
+		_hud_scale_btn.text = "HUD:%d%%" % int(round(sc * 100.0))
+	if _joystick != null:
+		_joystick.pivot_offset = Vector2(0.0, _joystick.size.y)
+		_joystick.scale = Vector2(sc, sc)
+	if _onfoot_right != null:
+		_onfoot_right.pivot_offset = _onfoot_right.size
+		_onfoot_right.scale = Vector2(sc, sc)
+	if _drive_left_panel != null:
+		_drive_left_panel.pivot_offset = Vector2(0.0, _drive_left_panel.size.y)
+		_drive_left_panel.scale = Vector2(sc, sc)
+	if _drive_right_panel != null:
+		_drive_right_panel.pivot_offset = _drive_right_panel.size
+		_drive_right_panel.scale = Vector2(sc, sc)
+	hud_scale_changed.emit(sc)
+	show_toast("HUD scale: %d%%" % int(round(sc * 100.0)), 1.6)
 
 func update_speedometer(kmh: float, gear: String, surface: String, rpm: float) -> void:
 	if _speedo != null:

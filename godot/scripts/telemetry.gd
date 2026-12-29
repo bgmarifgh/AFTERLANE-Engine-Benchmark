@@ -74,6 +74,9 @@ var _wx_fog_ms_sum: float = 0.0
 var _wx_fog_count: int = 0
 var _wx_fog_draws_sum: int = 0
 
+# v0.13.0-pipeline 8-scenario benchmark matrix
+var _scenarios: Dictionary = {}
+
 var last_stats: Dictionary = {
 	"avg_fps": 0.0,
 	"low_1pct_fps": 0.0,
@@ -89,6 +92,23 @@ var last_stats: Dictionary = {
 func _init() -> void:
 	_ring.resize(RING_SIZE)
 	_scratch.resize(RING_SIZE)
+	_reset_scenarios()
+
+func _reset_scenarios() -> void:
+	_scenarios.clear()
+	for sname in ["open_field", "forest_walk", "town_drive", "forest_drive", "rain_drive", "night_drive", "indoor_building", "sector_crossing"]:
+		_scenarios[sname] = {"ms_sum": 0.0, "draws_sum": 0, "count": 0}
+
+func _acc_scenario(sname: String, ms: float, draws: int) -> void:
+	var s: Dictionary = _scenarios[sname]
+	var c: int = int(s["count"])
+	if c >= 3600:
+		s["ms_sum"] = float(s["ms_sum"]) * 0.5
+		s["draws_sum"] = int(int(s["draws_sum"]) * 0.5)
+		c = int(c * 0.5)
+	s["ms_sum"] = float(s["ms_sum"]) + ms
+	s["draws_sum"] = int(s["draws_sum"]) + draws
+	s["count"] = c + 1
 
 func record_frame(
 	frame_ms: float,
@@ -100,7 +120,10 @@ func record_frame(
 	visible_trees: int = 0,
 	is_driving: bool = false,
 	speed_kmh: float = 0.0,
-	weather_state: String = "CLEAR"
+	weather_state: String = "CLEAR",
+	is_night: bool = false,
+	is_indoor: bool = false,
+	is_sector_crossing: bool = false
 ) -> String:
 	## Records a frame sample and returns a short event string on phase transitions (or "").
 	var clamped_ms: float = clampf(frame_ms, 0.5, 250.0)
@@ -191,6 +214,26 @@ func record_frame(
 			_wx_clear_ms_sum *= 0.5; _wx_clear_draws_sum = int(_wx_clear_draws_sum * 0.5); _wx_clear_count = int(_wx_clear_count * 0.5)
 		_wx_clear_ms_sum += clamped_ms; _wx_clear_draws_sum += draws; _wx_clear_count += 1
 
+	# 8-scenario profiling buckets
+	if is_indoor:
+		_acc_scenario("indoor_building", clamped_ms, draws)
+	if is_sector_crossing:
+		_acc_scenario("sector_crossing", clamped_ms, draws)
+	if is_driving:
+		if weather_state == "RAIN":
+			_acc_scenario("rain_drive", clamped_ms, draws)
+		if is_night:
+			_acc_scenario("night_drive", clamped_ms, draws)
+		if forest_zone == "town" or forest_zone == "industrial":
+			_acc_scenario("town_drive", clamped_ms, draws)
+		elif forest_zone == "dense_forest":
+			_acc_scenario("forest_drive", clamped_ms, draws)
+	else:
+		if forest_zone == "dense_forest" and is_moving:
+			_acc_scenario("forest_walk", clamped_ms, draws)
+		elif (forest_zone == "open_clearing" or forest_zone == "roadside" or forest_zone == "farm") and not is_indoor:
+			_acc_scenario("open_field", clamped_ms, draws)
+
 	if phase == "warmup":
 		elapsed += delta
 		if elapsed >= WARMUP_SEC:
@@ -267,6 +310,7 @@ func start_benchmark() -> void:
 	_wx_cloudy_ms_sum = 0.0; _wx_cloudy_count = 0; _wx_cloudy_draws_sum = 0
 	_wx_rain_ms_sum = 0.0; _wx_rain_count = 0; _wx_rain_draws_sum = 0
 	_wx_fog_ms_sum = 0.0; _wx_fog_count = 0; _wx_fog_draws_sum = 0
+	_reset_scenarios()
 	if _recorded.size() < MAX_RECORD_SAMPLES:
 		_recorded.resize(MAX_RECORD_SAMPLES)
 
@@ -309,6 +353,18 @@ func get_weather_summary() -> Dictionary:
 			"avg_draws": float(_wx_fog_draws_sum) / float(maxi(1, _wx_fog_count)) if _wx_fog_count > 0 else 0.0
 		}
 	}
+
+func get_scenarios_summary() -> Dictionary:
+	var out: Dictionary = {}
+	for k in _scenarios.keys():
+		var s: Dictionary = _scenarios[k]
+		var c: int = int(s["count"])
+		out[k] = {
+			"avg_fps": 1000.0 / maxf(float(s["ms_sum"]) / float(maxi(1, c)), 0.001) if c > 0 else 0.0,
+			"avg_draws": float(int(s["draws_sum"])) / float(maxi(1, c)) if c > 0 else 0.0,
+			"samples": c
+		}
+	return out
 
 func phase_button_label() -> String:
 	match phase:
@@ -384,8 +440,8 @@ func export_json(scene_config: Dictionary) -> String:
 	var ver_info: Dictionary = Engine.get_version_info()
 	var payload := {
 		"app": "AFTERLANE",
-		"phase": "major_overhaul",
-		"version": "0.12.0-overhaul",
+		"phase": "graphics_pipeline_overhaul",
+		"version": "0.13.0-pipeline",
 		"engine": "godot_" + str(ver_info.get("string", "4.4.1")),
 		"renderer": "gl_compatibility",
 		"gpu_adapter": RenderingServer.get_video_adapter_name(),
@@ -400,12 +456,17 @@ func export_json(scene_config: Dictionary) -> String:
 		"video_mem_mib": Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 		"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 		"primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		"triangles_in_frame": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 		"objects_in_frame": int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
+		"audio_voices": int(scene_config.get("audio_voices", 0)),
+		"multimesh_instances": int(scene_config.get("multimesh_instances", 0)),
+		"occluders": int(scene_config.get("occluders", 0)),
 		"idle_vs_moving": get_idle_move_summary(),
 		"open_vs_dense_forest": get_forest_zone_summary(),
 		"town_vs_forest_driving": get_town_driving_summary(),
 		"e4_districts": get_e4_districts_summary(),
 		"weather_states": get_weather_summary(),
+		"scenarios": get_scenarios_summary(),
 		"world_streaming": scene_config.get("streaming", {}),
 		"world_persistence": scene_config.get("persistence", {}),
 		"scene_config": scene_config,

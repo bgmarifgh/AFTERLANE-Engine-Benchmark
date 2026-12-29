@@ -118,6 +118,20 @@ var _player_char: PlayerCharacter
 var _car: DrivableCar
 var _town_info: Dictionary = {}
 var _e4_info: Dictionary = {}
+var _object_pool: ObjectPool
+var _audio_mgr: AudioManager
+var _reflection_probe: ReflectionProbe
+var _bloom_enabled: bool = true
+var _refl_enabled: bool = true
+var _hud_scale: float = 1.0
+var _night_light_mats: Array = []
+var _light_cones: Array = []
+var _interior_lights: Array = []
+var _warn_light_mat: StandardMaterial3D
+var _blink_warn_t: float = 0.0
+var _prev_sector_coord: Vector2i = Vector2i(0, 0)
+var _sector_cross_timer: float = 0.0
+var _dust_puff_timer: float = 0.0
 var _in_vehicle: bool = false
 var _vehicle_cam_mode: int = 0 # 0 = Chase, 1 = Cabin
 var _vehicle_cam_yaw_off: float = 0.0
@@ -192,12 +206,14 @@ func _ready() -> void:
 	_build_building()
 	_town_info = TownBuilder.build_town(self, _layout)
 	_e4_info = E4WorldBuilder.build_e4(self, _layout)
+	_collect_district_lights()
 	_build_hero_props()
 	_build_chunked_environment()
 	_build_logs_and_stumps()
 	_build_bushes()
 	_build_micro_ground_details()
 	_setup_weather()
+	_setup_audio_and_pool()
 	_build_pickups()
 	_build_campfire()
 	_build_drivable_car()
@@ -209,8 +225,42 @@ func _ready() -> void:
 	_apply_quality_preset(_quality_idx, false)
 	_apply_day_night(_day_progress)
 	_hud.set_weather_label(_weather.get_short_label(), _weather.auto_cycle)
+	_hud.set_bloom_label(_bloom_enabled)
+	_hud.set_reflections_label(_refl_enabled)
 	_update_chunk_lods()
 	_hud.update_survival(_survival)
+
+func _collect_district_lights() -> void:
+	_night_light_mats.clear()
+	_light_cones.clear()
+	_interior_lights.clear()
+	var t_mats: Variant = _town_info.get("night_light_mats", [])
+	if t_mats is Array:
+		for m in t_mats:
+			_night_light_mats.append(m)
+	var t_cones: Variant = _town_info.get("light_cones", [])
+	if t_cones is Array:
+		for c in t_cones:
+			_light_cones.append(c)
+	for info in [_town_info, _e4_info]:
+		var i_lights: Variant = info.get("interior_lights", [])
+		if i_lights is Array:
+			for l in i_lights:
+				_interior_lights.append(l)
+	var wmat: Variant = _e4_info.get("warn_light_mat", null)
+	if wmat is StandardMaterial3D:
+		_warn_light_mat = wmat
+
+func _setup_audio_and_pool() -> void:
+	_object_pool = ObjectPool.new()
+	_object_pool.name = "ObjectPool"
+	add_child(_object_pool)
+	_object_pool.setup(self, 16, 6)
+
+	_audio_mgr = AudioManager.new()
+	_audio_mgr.name = "AudioManager"
+	add_child(_audio_mgr)
+	_audio_mgr.setup(_object_pool)
 
 func _setup_environment_and_sun() -> void:
 	_sky_mat = ProceduralSkyMaterial.new()
@@ -235,10 +285,36 @@ func _setup_environment_and_sun() -> void:
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	_env.fog_density = 0.0042
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.adjustment_enabled = true
+	_env.adjustment_contrast = 1.05
+	_env.adjustment_saturation = 0.94
+	_env.adjustment_brightness = 1.0
+	_env.glow_enabled = _bloom_enabled
+	_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	_env.glow_hdr_threshold = 1.05
+	_env.glow_intensity = 0.22
+	_env.glow_strength = 0.65
+	_env.glow_bloom = 0.06
+	_env.set_glow_level(0, 0.35)
+	_env.set_glow_level(1, 0.55)
+	_env.set_glow_level(2, 0.45)
+	_env.set_glow_level(3, 0.20)
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = _env
 	add_child(world_env)
+
+	# Single static mobile ReflectionProbe for grounded metallic/clearcoat sheen on Charger R/T & glass
+	_reflection_probe = ReflectionProbe.new()
+	_reflection_probe.name = "HubReflectionProbe"
+	_reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	_reflection_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
+	_reflection_probe.size = Vector3(180.0, 40.0, 180.0)
+	_reflection_probe.position = Vector3(0.0, 12.0, 10.0)
+	_reflection_probe.intensity = 0.62
+	_reflection_probe.max_distance = 160.0
+	_reflection_probe.visible = _refl_enabled
+	add_child(_reflection_probe)
 
 	_sun = DirectionalLight3D.new()
 	_sun.shadow_enabled = true
@@ -1088,6 +1164,9 @@ func _build_hud() -> void:
 			_hud.set_indicator_visual(active_m, _car._indicator_blink_on)
 	)
 	_hud.toggle_effects_pressed.connect(_toggle_effects)
+	_hud.toggle_bloom_pressed.connect(_toggle_bloom)
+	_hud.toggle_reflections_pressed.connect(_toggle_reflections)
+	_hud.hud_scale_changed.connect(func(s: float): _hud_scale = s)
 	add_child(_hud)
 	_hud.setup_minimap(_layout)
 	_hud.set_effects_label(_fx_enabled)
@@ -1146,6 +1225,32 @@ func _toggle_effects() -> void:
 		_campfire_smoke.emitting = _fx_enabled and _survival.campfire_lit
 	_hud.set_effects_label(_fx_enabled)
 	_hud.show_toast("Effects ON (dust, smoke, halos)" if _fx_enabled else "Effects OFF (baseline)", 2.2)
+
+func _toggle_bloom() -> void:
+	_bloom_enabled = not _bloom_enabled
+	_apply_bloom_settings()
+	_hud.set_bloom_label(_bloom_enabled)
+	_hud.show_toast("Bloom ON" if _bloom_enabled else "Bloom OFF", 1.6)
+
+func _toggle_reflections() -> void:
+	_refl_enabled = not _refl_enabled
+	if _reflection_probe != null:
+		_reflection_probe.visible = _refl_enabled
+	_hud.set_reflections_label(_refl_enabled)
+	_hud.show_toast("Reflections ON (Probe)" if _refl_enabled else "Reflections OFF", 1.6)
+
+func _apply_bloom_settings() -> void:
+	if _env == null:
+		return
+	_env.glow_enabled = _bloom_enabled
+	if _quality_idx == 2:
+		_env.glow_intensity = 0.35
+		_env.glow_bloom = 0.10
+		_env.glow_hdr_threshold = 0.98
+	else:
+		_env.glow_intensity = 0.22
+		_env.glow_bloom = 0.06
+		_env.glow_hdr_threshold = 1.05
 
 func _recover_vehicle() -> void:
 	if _car == null:
@@ -1215,6 +1320,18 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 		_car.apply_quality_lights(idx != 0)
 	if _streamer != null:
 		_streamer.set_quality_preset(idx)
+	# Preset defaults for mobile bloom & reflection probe (users can still override in Settings drawer)
+	if idx == 0:
+		_bloom_enabled = false
+		_refl_enabled = false
+	elif notify:
+		_bloom_enabled = true
+		_refl_enabled = true
+	_apply_bloom_settings()
+	if _reflection_probe != null:
+		_reflection_probe.visible = _refl_enabled
+	_hud.set_bloom_label(_bloom_enabled)
+	_hud.set_reflections_label(_refl_enabled)
 	_hud.set_quality_label(str(p["name"]))
 	_update_chunk_lods()
 	if notify:
@@ -1542,6 +1659,20 @@ func _apply_day_night(progress: float) -> void:
 	_env.fog_density = wx_fog_density
 	_env.ambient_light_color = Color(0.32, 0.40, 0.52).lerp(Color(0.64, 0.68, 0.72), day_f).lerp(Color(0.54, 0.58, 0.62), wx_desat * 0.45)
 	_env.ambient_light_energy = maxf(lerpf(0.28, 0.74, day_f) * wx_amb_mul, 0.24) + wx_flash * 0.22
+	# Grounded color grading responding to time-of-day & overcast weather
+	_env.adjustment_enabled = true
+	_env.adjustment_contrast = lerpf(1.08, 1.04, day_f) + wx_desat * 0.03
+	_env.adjustment_saturation = clampf(lerpf(0.82, 0.96, day_f) - wx_desat * 0.22 + twilight_w * 0.08, 0.62, 1.06)
+	_env.adjustment_brightness = lerpf(0.95, 1.02, day_f)
+	# Emissive streetlights & subtle ground cones ramp smoothly at dusk/night
+	var night_f: float = clampf(1.0 - day_f * 1.35, 0.0, 1.0)
+	for lm in _night_light_mats:
+		if lm is StandardMaterial3D:
+			(lm as StandardMaterial3D).emission_energy_multiplier = lerpf(0.12, 2.4, night_f)
+	var show_cones: bool = night_f > 0.22 and _fx_enabled
+	for lc in _light_cones:
+		if lc is MeshInstance3D:
+			(lc as MeshInstance3D).visible = show_cones
 	_sun.light_energy = lerpf(0.28, 1.62, day_f) * wx_sun_dim + wx_flash * 0.55
 	_sun.light_color = Color(0.56, 0.66, 0.90).lerp(Color(1.0, 0.84, 0.64), twilight_w * 0.65).lerp(Color(1.0, 0.95, 0.86), clampf(day_f * 1.15 - 0.15, 0.0, 1.0)).lerp(Color(0.80, 0.84, 0.90), wx_desat * 0.40)
 	_player_char.set_day_factor(day_f)
@@ -1645,6 +1776,12 @@ func _build_scene_config() -> Dictionary:
 		"car_surface": _car.surface_type if _car != null else "none",
 		"car_indicator_mode": _car.indicator_mode if _car != null else 0,
 		"fx_enabled": _fx_enabled,
+		"bloom_enabled": _bloom_enabled,
+		"reflections_enabled": _refl_enabled,
+		"hud_scale": _hud_scale,
+		"audio_voices": _audio_mgr.get_active_voices() if _audio_mgr != null else 0,
+		"multimesh_instances": _lod_visible_trees + _lod_visible_bushes + _lod_visible_ferns + _lod_visible_grass,
+		"occluders": int(_town_info.get("occluder_count", 0)) + int(_e4_info.get("occluder_count", 0)),
 		"weather": _weather.get_stats() if _weather != null else {},
 		"streaming": _sector_manager.get_stats() if _sector_manager != null else {},
 		"persistence": _state_store.export_summary() if _state_store != null else {},
@@ -1702,7 +1839,14 @@ func _process(raw_delta: float) -> void:
 	var draws_now: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 	var car_kmh: float = _car.get_speed_kmh() if _car != null else 0.0
 	var wx_name_now: String = _weather.get_state_name() if _weather != null else "CLEAR"
-	var bench_evt: String = _telemetry.record_frame(frame_ms, raw_delta, _last_horiz_speed > 0.25, objs_now, draws_now, _current_zone, _lod_visible_trees, _in_vehicle, car_kmh, wx_name_now)
+	var cur_sec_tick: Vector2i = WorldLayout.world_to_sector(_car.position.x if (_in_vehicle and _car != null) else _player.position.x, _car.position.z if (_in_vehicle and _car != null) else _player.position.z)
+	if cur_sec_tick != _prev_sector_coord:
+		_prev_sector_coord = cur_sec_tick
+		_sector_cross_timer = 2.0
+	elif _sector_cross_timer > 0.0:
+		_sector_cross_timer = maxf(0.0, _sector_cross_timer - raw_delta)
+	var is_indoor_now: bool = (not _in_vehicle) and _weather != null and bool(_weather.get_stats().get("sheltered", false))
+	var bench_evt: String = _telemetry.record_frame(frame_ms, raw_delta, _last_horiz_speed > 0.25, objs_now, draws_now, _current_zone, _lod_visible_trees, _in_vehicle, car_kmh, wx_name_now, _last_day_f < 0.25, is_indoor_now, _sector_cross_timer > 0.0)
 	if bench_evt == "recording_started":
 		_hud.show_toast("Recording 5m benchmark now...", 3.0)
 	elif bench_evt == "recording_done":
@@ -1931,6 +2075,37 @@ func _process(raw_delta: float) -> void:
 		if _campfire_embers != null: _campfire_embers.emitting = _fx_enabled and near_cf
 		if _campfire_smoke != null: _campfire_smoke.emitting = _fx_enabled and near_cf
 
+	# Step pooled FX/audio emitters & gentle Westgate hazard beacon pulse at dusk/night
+	if _object_pool != null:
+		_object_pool.step(delta)
+	if _fx_enabled and _object_pool != null and _in_vehicle and _car != null and _last_horiz_speed > 4.5 and (_hud.drive_brake > 0.3 or _hud.drive_handbrake > 0.3):
+		_dust_puff_timer -= delta
+		if _dust_puff_timer <= 0.0:
+			_dust_puff_timer = 0.14
+			var r_off := Vector3(cos(_car.vehicle_yaw) * 0.82, 0.22, -sin(_car.vehicle_yaw) * 0.82)
+			var back_p := Vector3(sin(_car.vehicle_yaw) * 1.45, 0.0, cos(_car.vehicle_yaw) * 1.45)
+			_object_pool.spawn_puff(_car.global_position + back_p + r_off, Vector3(0.0, 0.7, 0.0), 0.52, 0.45, 1.55)
+			_object_pool.spawn_puff(_car.global_position + back_p - r_off, Vector3(0.0, 0.7, 0.0), 0.52, 0.45, 1.55)
+	if _warn_light_mat != null:
+		_blink_warn_t += delta
+		var pulse_w: float = 0.5 + 0.5 * sin(_blink_warn_t * 3.1)
+		var night_w: float = clampf(1.0 - _last_day_f * 1.2, 0.25, 1.0)
+		_warn_light_mat.emission_energy_multiplier = lerpf(0.18, 2.8 * night_w, pulse_w)
+
+	if _audio_mgr != null:
+		var focus_a: Vector3 = _car.global_position if (_in_vehicle and _car != null) else _player.global_position
+		var raw_surf: String = _car.surface_type if (_in_vehicle and _car != null) else WorldLayout.sample_surface_type(_player.position.x, _player.position.z)
+		var surf_cap: String = raw_surf.capitalize()
+		var rpm_v: float = _car.get_rpm_ratio() if (_in_vehicle and _car != null) else 0.14
+		var thr_v: float = clampf(_hud.drive_throttle + (1.0 if Input.is_key_pressed(KEY_W) else 0.0), 0.0, 1.0) if _in_vehicle else 0.0
+		var wet_v: float = _weather.wetness if _weather != null else 0.0
+		var rain_v: float = _weather.rain_intensity if _weather != null else 0.0
+		_audio_mgr.update_state(delta, focus_a, _last_horiz_speed, _grounded, is_indoor_now, _in_vehicle, rpm_v, thr_v, surf_cap, _current_zone, _last_day_f, wet_v, rain_v)
+
+	# Keep top-center CompassStrip synced every frame
+	var compass_yaw: float = _car.vehicle_yaw if (_in_vehicle and _car != null) else _yaw
+	_hud.set_compass_heading(compass_yaw)
+
 	_minimap_tick_timer += raw_delta
 	if _minimap_tick_timer >= 0.05:
 		_minimap_tick_timer = 0.0
@@ -1943,6 +2118,15 @@ func _process(raw_delta: float) -> void:
 	if _slow_tick_timer >= 0.25:
 		_slow_tick_timer = 0.0
 		_update_chunk_lods()
+		# Distance-gate shadowless interior fill lights (< 45 m & dusk/night/overcast)
+		var focus_l: Vector3 = _car.global_position if (_in_vehicle and _car != null) else _player.global_position
+		var interior_energy: float = lerpf(1.9, 0.35, _last_day_f)
+		for il in _interior_lights:
+			if il is OmniLight3D:
+				var om := il as OmniLight3D
+				var near_il: bool = om.global_position.distance_squared_to(focus_l) <= 2025.0
+				om.visible = near_il and _last_day_f < 0.88
+				om.light_energy = interior_energy
 		_hud.update_survival(_survival)
 		if _telemetry.phase != "idle":
 			_hud.set_bench_label(_telemetry.phase_button_label())
@@ -1951,6 +2135,7 @@ func _process(raw_delta: float) -> void:
 		var p: Dictionary = QUALITY_PRESETS[_quality_idx]
 		var draws: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		var objs: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
+		var tris: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		var mem_mib: float = Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
 		var vram_mib: float = Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
 		var sh_txt: String = ("%dpx" % int(p["shadow_size"])) if bool(p["shadows"]) else "OFF"
@@ -1964,11 +2149,14 @@ func _process(raw_delta: float) -> void:
 			_state_store.update_vehicle_state(_car.position.x, _car.position.z, _car.vehicle_yaw, _car.headlights_on, _car.surface_type)
 		if _weather != null:
 			_hud.set_weather_label(_weather.get_short_label(), _weather.auto_cycle)
-		var text: String = "FPS: %.1f (1%%: %.1f) · %.1fms · %s\nP50/95/99: %.1f / %.1f / %.1f ms\nDraws:%d Objs:%d Mem:%.0fM VRAM:%.0fM\nTrees:%d (L%d/%d/%d) · %s · %s\nSec:(%d,%d) Ld:%d/%d N%d/M%d/F%d %.1fms\nTown:%s(%db/%dm) Car:%s %s\nE4: Ind:%d Frm:%d Brdg:%d Riv:%s\nWx:%s Wet:%.0f%% Rain:%d %s\nPlr:(%.1f,%.1f,%.1f) Map:%s(%d/%.2fms)\n%s · Res%.0f%% · Shd:%s" % [
+		var mm_total: int = _lod_visible_trees + _lod_visible_bushes + _lod_visible_ferns + _lod_visible_grass
+		var aud_v: int = _audio_mgr.get_active_voices() if _audio_mgr != null else 0
+		var occ_n: int = int(_town_info.get("occluder_count", 0)) + int(_e4_info.get("occluder_count", 0))
+		var text: String = "FPS: %.1f (1%%: %.1f) · %.1fms · %s\nP50/95/99: %.1f / %.1f / %.1f ms\nDraws:%d Objs:%d Tris:%d Mem:%.0fM VRAM:%.0fM\nMM:%d Trees:%d (L%d/%d/%d) Occ:%d Aud:%d\nSec:(%d,%d) Ld:%d/%d N%d/M%d/F%d %.1fms\nTown:%s(%db/%dm) Car:%s %s\nE4: Ind:%d Frm:%d Brdg:%d Riv:%s\nWx:%s Wet:%.0f%% Rain:%d %s\nPlr:(%.1f,%.1f,%.1f) Map:%s(%d/%.2fms)\n%s · Res%.0f%% · Shd:%s · Blm:%s Refl:%s" % [
 			float(stats["avg_fps"]), float(stats["low_1pct_fps"]), frame_ms, ("CAR" if _in_vehicle else ("FP" if _is_first_person else "TP")),
 			float(stats["p50_ms"]), float(stats["p95_ms"]), float(stats["p99_ms"]),
-			draws, objs, mem_mib, vram_mib,
-			_lod_visible_trees, _lod0_tree_chunks, _lod1_tree_chunks, _lod2_tree_chunks, _current_zone, mode_str,
+			draws, objs, tris, mem_mib, vram_mib,
+			mm_total, _lod_visible_trees, _lod0_tree_chunks, _lod1_tree_chunks, _lod2_tree_chunks, occ_n, aud_v,
 			cur_sec.x, cur_sec.y, int(sec_stats["loaded_count"]), 64, int(sec_stats["near_count"]), int(sec_stats["middle_count"]), int(sec_stats["far_count"]), float(sec_stats["last_load_ms"]),
 			"YES" if bool(dbg["town_instantiated"]) else "NO", int(dbg["town_buildings"]), int(dbg["town_meshes"]),
 			"YES" if bool(dbg["vehicle_instantiated"]) else "NO", car_pt_s,
@@ -1976,6 +2164,6 @@ func _process(raw_delta: float) -> void:
 			str(wx_stats_hud.get("state", "CLEAR")), float(wx_stats_hud.get("wetness", 0.0)) * 100.0, int(wx_stats_hud.get("rain_particles", 0)), ("IN" if bool(wx_stats_hud.get("sheltered", false)) else "OUT"),
 			_player.position.x, _player.position.y, _player.position.z,
 			"YES" if bool(dbg["minimap_initialized"]) else "NO", int(dbg["minimap_markers"]), float(dbg["minimap_draw_usec"]) / 1000.0,
-			str(p["name"]), float(p["scale"]) * 100.0, sh_txt
+			str(p["name"]), float(p["scale"]) * 100.0, sh_txt, "ON" if _bloom_enabled else "OFF", "ON" if _refl_enabled else "OFF"
 		]
 		_hud.update_metrics(text, float(stats["avg_fps"]), frame_ms)

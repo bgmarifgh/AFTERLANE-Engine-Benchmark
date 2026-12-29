@@ -159,6 +159,8 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	var rust_n := MeshFactory.load_tex("rust_roof_normal.jpg")
 	var road_n := MeshFactory.load_tex("road_normal.jpg")
 	var asphalt_tex := _load_town_tex("asphalt_town_albedo.jpg")
+	var asphalt_n := _load_town_tex("asphalt_town_normal.jpg")
+	var asphalt_orm := _load_town_tex("asphalt_town_orm.png")
 	var siding_tex := _load_town_tex("siding_albedo.jpg")
 	var brick_tex := _load_town_tex("brick_albedo.jpg")
 
@@ -167,7 +169,11 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	var mat_brick := _make_tex_mat(brick_tex, concrete_n, 0.94, 0.0, 1.0)
 	var mat_wood := _make_tex_mat(wood_tex, wood_n, 0.91, 0.0, 1.0)
 	var mat_roof := _make_tex_mat(rust_tex, rust_n, 0.80, 0.25, 1.0)
-	var mat_asphalt := _make_tex_mat(asphalt_tex, road_n, 0.92, 0.0, 1.0)
+	var mat_asphalt := _make_tex_mat(asphalt_tex, asphalt_n if asphalt_n != null else road_n, 0.90, 0.0, 1.0)
+	if asphalt_orm != null:
+		mat_asphalt.orm_texture = asphalt_orm
+		mat_asphalt.ao_enabled = true
+		mat_asphalt.ao_light_affect = 0.45
 	var mat_glass := _make_glass_mat()
 	var mat_cable := MeshFactory.make_unshaded_color_material(Color(0.08, 0.08, 0.09))
 	var mat_paint := MeshFactory.make_matte_vertex_material()
@@ -250,6 +256,79 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 	_add_stop_sign(root, layout, "StopSign_NW", Vector3(45.8, ty, 12.0), -PI * 0.5)
 	_add_stop_sign(root, layout, "StopSign_SE", Vector3(54.4, ty, 21.8), PI * 0.5)
 
+	# 10. Selective static BoxOccluder3D instances on major solid opaque town buildings
+	#     (enterable houses/shop intentionally excluded so doorways & interiors never clip out)
+	var occ_count: int = 0
+	occ_count += _add_box_occluder(root, "Occ_CommunityHall", Vector3(36.0, ty + 2.75, 30.5), Vector3(13.6, 5.5, 9.6))
+	occ_count += _add_box_occluder(root, "Occ_GarageWorkshop", Vector3(77.5, ty + 1.80, 4.2), Vector3(9.6, 3.6, 8.0))
+	var my_motel: float = WorldLayout.sample_height(66.0, -12.2)
+	occ_count += _add_box_occluder(root, "Occ_MotelRow", Vector3(66.0, my_motel + 2.60, -12.2), Vector3(15.6, 5.2, 6.4))
+	var my_hw: float = WorldLayout.sample_height(34.0, -13.0)
+	occ_count += _add_box_occluder(root, "Occ_HardwareStore", Vector3(34.0, my_hw + 1.90, -13.0), Vector3(11.6, 3.8, 7.2))
+
+	# 11. Emissive streetlight globes + subtle additive ground light cones (6 key poles)
+	var lamp_emit_mat := StandardMaterial3D.new()
+	lamp_emit_mat.albedo_color = Color(1.0, 0.86, 0.62)
+	lamp_emit_mat.emission_enabled = true
+	lamp_emit_mat.emission = Color(1.0, 0.78, 0.44)
+	lamp_emit_mat.emission_energy_multiplier = 0.15
+	lamp_emit_mat.roughness = 0.35
+	lamp_emit_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var cone_mat := StandardMaterial3D.new()
+	cone_mat.albedo_color = Color(1.0, 0.82, 0.48, 0.14)
+	cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	cone_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var globe_mesh := SphereMesh.new()
+	globe_mesh.radius = 0.22; globe_mesh.height = 0.24; globe_mesh.radial_segments = 6; globe_mesh.rings = 3
+	var cone_mesh := CylinderMesh.new()
+	cone_mesh.top_radius = 0.22; cone_mesh.bottom_radius = 2.85; cone_mesh.height = 5.4; cone_mesh.radial_segments = 8; cone_mesh.rings = 1
+	cone_mesh.cap_top = false; cone_mesh.cap_bottom = false
+
+	var key_poles: Array[Vector2] = [
+		Vector2(35.0, 10.6), Vector2(45.5, 11.4), Vector2(56.0, 11.4),
+		Vector2(69.5, 11.4), Vector2(45.5, 23.0), Vector2(56.0, 23.2)
+	]
+	var light_cones: Array[MeshInstance3D] = []
+	for kpi in range(key_poles.size()):
+		var pc: Vector2 = key_poles[kpi]
+		var gy: float = WorldLayout.sample_height(pc.x, pc.y)
+		var arm_dir: float = 1.0 if pc.y < 16.0 else -1.0
+		var lx: float = pc.x
+		var lz: float = pc.y + arm_dir * 1.42
+		var g_mi := MeshInstance3D.new()
+		g_mi.name = "StreetLampGlobe_%d" % kpi
+		g_mi.mesh = globe_mesh
+		g_mi.material_override = lamp_emit_mat
+		g_mi.position = Vector3(lx, gy + 5.52, lz)
+		g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(g_mi)
+		var c_mi := MeshInstance3D.new()
+		c_mi.name = "StreetLampCone_%d" % kpi
+		c_mi.mesh = cone_mesh
+		c_mi.material_override = cone_mat
+		c_mi.position = Vector3(lx, gy + 2.80, lz)
+		c_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		c_mi.visible = false
+		root.add_child(c_mi)
+		light_cones.append(c_mi)
+
+	# 12. Single shadowless warm interior fill light inside enterable Grocery Shop
+	var shop_light := OmniLight3D.new()
+	shop_light.name = "ShopInteriorFillLight"
+	shop_light.position = Vector3(63.0, ty + 3.0, 3.5)
+	shop_light.light_color = Color(1.0, 0.80, 0.52)
+	shop_light.light_energy = 0.0
+	shop_light.omni_range = 10.5
+	shop_light.omni_attenuation = 1.4
+	shop_light.shadow_enabled = false
+	shop_light.visible = false
+	root.add_child(shop_light)
+
 	var tex_loaded: int = 0
 	for t in [concrete_tex, wood_tex, rust_tex, asphalt_tex, siding_tex, brick_tex]:
 		if t != null:
@@ -264,12 +343,26 @@ static func build_town(parent: Node3D, layout: WorldLayout) -> Dictionary:
 		"total_buildings": layout.buildings_meta.size(),
 		"parked_wrecks": 6,
 		"utility_poles": 10,
+		"occluder_count": occ_count,
+		"night_light_mats": [lamp_emit_mat],
+		"light_cones": light_cones,
+		"interior_lights": [shop_light],
 		"wet_mats": [
 			{"mat": mat_asphalt, "wet_rough": 0.24, "darken": 0.64},
 			{"mat": mat_concrete, "wet_rough": 0.36, "darken": 0.72},
 			{"mat": mat_roof, "wet_rough": 0.28, "darken": 0.74}
 		]
 	}
+
+static func _add_box_occluder(parent: Node3D, name_str: String, center: Vector3, size: Vector3) -> int:
+	var occ := OccluderInstance3D.new()
+	occ.name = name_str
+	var box := BoxOccluder3D.new()
+	box.size = size
+	occ.occluder = box
+	occ.position = center
+	parent.add_child(occ)
+	return 1
 
 static func _add_committed_mesh(
 	parent: Node3D,

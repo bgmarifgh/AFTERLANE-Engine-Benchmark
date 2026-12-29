@@ -498,6 +498,23 @@ class _MinimapOverlay:
 		_draw_building_rect(center, map_r, px_per_m, rot, Vector2(WorldLayout.BRIDGE_PED_X, WorldLayout.BRIDGE_PED_Z), Vector2(WorldLayout.BRIDGE_PED_HALF_L * 2.0, WorldLayout.BRIDGE_PED_HALF_W * 2.2), Color(0.76, 0.62, 0.42, 0.90), true)
 		_draw_building_rect(center, map_r, px_per_m, rot, Vector2(WorldLayout.BRIDGE_FARM_X, WorldLayout.BRIDGE_FARM_Z), Vector2(WorldLayout.BRIDGE_FARM_HALF_L * 2.0, WorldLayout.BRIDGE_FARM_HALF_W * 1.9), Color(0.74, 0.60, 0.40, 0.92), true)
 
+		# Subtle clipped district boundary outlines & compact uppercase labels
+		var dfont: Font = ThemeDB.fallback_font
+		var districts: Array = [
+			{"label": "MILLBROOK", "ctr": WorldLayout.TOWN_CENTER, "sz": Vector2(82.0, 56.0), "col": Color(0.96, 0.82, 0.40, 0.56)},
+			{"label": "WESTGATE",  "ctr": WorldLayout.IND_CENTER,  "sz": Vector2(68.0, 48.0), "col": Color(0.56, 0.78, 0.92, 0.58)},
+			{"label": "OAKRIDGE",  "ctr": WorldLayout.FARM_CENTER, "sz": Vector2(72.0, 62.0), "col": Color(0.82, 0.64, 0.36, 0.58)}
+		]
+		for dst in districts:
+			_draw_zone_outline(center, map_r, px_per_m, rot, dst["ctr"] as Vector2, dst["sz"] as Vector2, dst["col"] as Color)
+			if dfont != null:
+				var di: Dictionary = owner_map._world_to_map_px(dst["ctr"] as Vector2, center, map_r)
+				if not bool(di["clamped"]):
+					var dlbl: String = str(dst["label"])
+					var dpt: Vector2 = di["pt"]
+					var dtw: float = dfont.get_string_size(dlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 7).x
+					draw_string(dfont, Vector2(dpt.x - dtw * 0.5, dpt.y - 6.0), dlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 7, Color(0.96, 0.94, 0.88, 0.78))
+
 		# Discovery rings / POI dots
 		for loc in owner_map._locations:
 			var kind: String = str(loc["kind"])
@@ -624,3 +641,40 @@ class _MinimapOverlay:
 		draw_colored_polygon(poly, col)
 		if outline:
 			draw_polyline(PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[0]]), Color(0.08, 0.09, 0.10, 0.90), 1.0, true)
+
+	func _draw_zone_outline(
+		center: Vector2,
+		map_r: float,
+		px_per_m: float,
+		rot: float,
+		z_pos: Vector2,
+		z_size: Vector2,
+		col: Color
+	) -> void:
+		var focus: Vector2 = owner_map._car_pos if owner_map._in_vehicle else owner_map._player_pos
+		var hw: float = z_size.x * 0.5
+		var hd: float = z_size.y * 0.5
+		var cs: float = cos(-rot)
+		var sn: float = sin(-rot)
+		var corners_w: Array[Vector2] = [
+			z_pos + Vector2(-hw, -hd),
+			z_pos + Vector2( hw, -hd),
+			z_pos + Vector2( hw,  hd),
+			z_pos + Vector2(-hw,  hd)
+		]
+		var poly := PackedVector2Array()
+		var any_in: bool = false
+		for cw in corners_w:
+			var rel: Vector2 = cw - focus
+			var rv := Vector2(rel.x * cs - rel.y * sn, rel.x * sn + rel.y * cs) * px_per_m
+			if rv.length() <= map_r - 2.0:
+				any_in = true
+			poly.append(center + rv)
+		if not any_in:
+			return
+		for i in range(poly.size()):
+			var d: Vector2 = poly[i] - center
+			if d.length() > map_r - 2.0:
+				poly[i] = center + d.normalized() * (map_r - 2.0)
+		draw_polyline(PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[0]]), col, 1.2, true)
+
