@@ -144,7 +144,8 @@ viewport.appendChild(renderer.domElement);
 // Scene & Studio IBL
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(LIGHT_PRESETS[0].bg);
-scene.fog = new THREE.Fog(LIGHT_PRESETS[0].fog, 22, 62);
+const studioFog = new THREE.Fog(LIGHT_PRESETS[0].fog, 22, 62);
+scene.fog = studioFog;
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 const roomEnv = new RoomEnvironment();
@@ -264,7 +265,7 @@ function applyLightPreset(idx: number): void {
   lightIdx = (idx + LIGHT_PRESETS.length) % LIGHT_PRESETS.length;
   const p = LIGHT_PRESETS[lightIdx];
   scene.background = new THREE.Color(p.bg);
-  (scene.fog as THREE.Fog).color.setHex(p.fog);
+  studioFog.color.setHex(p.fog);
   keyLight.color.setHex(p.keyColor);
   keyLight.intensity = p.keyIntensity;
   keyLight.position.set(...p.keyPos);
@@ -365,21 +366,39 @@ function renderDiagnostics(): void {
   diagContent.textContent = parts.join("\n");
 }
 
+function findHoodPivot(root: THREE.Object3D): THREE.Object3D | null {
+  const stack: THREE.Object3D[] = [root];
+  while (stack.length > 0) {
+    const obj = stack.pop();
+    if (!obj) continue;
+    const lower = obj.name.toLowerCase();
+    if (lower.includes("hood") && (lower.includes("pivot") || lower.includes("hinge"))) {
+      return obj;
+    }
+    for (let i = obj.children.length - 1; i >= 0; i--) {
+      stack.push(obj.children[i]);
+    }
+  }
+  return null;
+}
+
 function inspectLoadedModel(root: THREE.Object3D): void {
   let meshCount = 0;
   let triCount = 0;
   const matSet = new Set<THREE.Material>();
   const texSet = new Set<THREE.Texture>();
   const wheelNodes: string[] = [];
-  hoodPivot = null;
+
+  const detectedHoodPivot = findHoodPivot(root);
+  hoodPivot = detectedHoodPivot;
+  hoodOpen = false;
+  if (detectedHoodPivot) {
+    hoodBaseRotX = detectedHoodPivot.rotation.x;
+    hoodTargetX = hoodBaseRotX;
+  }
 
   root.traverse((obj) => {
     const lower = obj.name.toLowerCase();
-    if (!hoodPivot && lower.includes("hood") && (lower.includes("pivot") || lower.includes("hinge"))) {
-      hoodPivot = obj;
-      hoodBaseRotX = obj.rotation.x;
-      hoodTargetX = hoodBaseRotX;
-    }
     if (
       (lower.includes("wheel") || lower.includes("tire") || lower.includes("rim")) &&
       !lower.includes("steering")
@@ -437,8 +456,9 @@ function inspectLoadedModel(root: THREE.Object3D): void {
   modelCenterY = Math.max(0.45, center.y);
   modelSpan = Math.max(size.x, size.z, 3.6);
 
-  btnHood.disabled = !hoodPivot;
-  btnHood.textContent = hoodPivot ? "Hood: Closed" : "Hood: N/A";
+  btnHood.disabled = detectedHoodPivot === null;
+  btnHood.textContent = detectedHoodPivot ? "Hood: Closed" : "Hood: N/A";
+  btnHood.classList.remove("active");
 
   const wSample = wheelNodes.slice(0, 12).join(", ");
   webStatsText = [
@@ -450,7 +470,7 @@ function inspectLoadedModel(root: THREE.Object3D): void {
     `Dimensions (L×W×H): ${size.z.toFixed(2)} × ${size.x.toFixed(2)} × ${size.y.toFixed(2)} m`,
     `Grounded Y: ${groundedBox.min.y.toFixed(3)} .. ${groundedBox.max.y.toFixed(3)} m`,
     `Wheel Nodes (${wheelNodes.length}): ${wSample || "none"}`,
-    `Hood Pivot: ${hoodPivot ? hoodPivot.name : "not detected"}`
+    `Hood Pivot: ${detectedHoodPivot ? detectedHoodPivot.name : "not detected"}`
   ].join("\n");
 
   renderDiagnostics();
@@ -560,10 +580,22 @@ btnHood.addEventListener("click", () => {
   btnHood.classList.toggle("active", hoodOpen);
 });
 
+function isViewPreset(value: string): value is ViewPreset {
+  return (
+    value === "hero" ||
+    value === "front" ||
+    value === "rear" ||
+    value === "left" ||
+    value === "right" ||
+    value === "top" ||
+    value === "reset"
+  );
+}
+
 for (const btn of camButtons) {
   btn.addEventListener("click", () => {
-    const v = (btn.dataset.view ?? "hero") as ViewPreset;
-    setCameraView(v);
+    const raw = btn.dataset.view ?? "hero";
+    setCameraView(isViewPreset(raw) ? raw : "hero");
   });
 }
 
