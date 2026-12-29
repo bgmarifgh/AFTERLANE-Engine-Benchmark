@@ -124,11 +124,11 @@ func _build_far_tree_impostor_mesh() -> ArrayMesh:
 	for ang in planes:
 		var dx: float = cos(ang)
 		var dz: float = sin(ang)
-		var w0: float = 2.65
-		var w1: float = 1.65
-		var y0: float = 1.55
-		var y1: float = 5.4
-		var y2: float = 9.4
+		var w0: float = 3.25
+		var w1: float = 2.05
+		var y0: float = 1.45
+		var y1: float = 6.2
+		var y2: float = 10.8
 		var l0 := Vector3(-dx * w0, y0, -dz * w0)
 		var r0 := Vector3( dx * w0, y0,  dz * w0)
 		var l1 := Vector3(-dx * w1, y1, -dz * w1)
@@ -144,11 +144,11 @@ func _build_far_tree_impostor_mesh() -> ArrayMesh:
 		st.set_color(crown_hi); st.add_vertex(apex)
 		st.set_color(crown_mid); st.add_vertex(r1)
 		if ang < 1.5:
-			var tw: float = 0.34
+			var tw: float = 0.40
 			var b0 := Vector3(-dx * tw, 0.0, -dz * tw)
 			var b1 := Vector3( dx * tw, 0.0,  dz * tw)
-			var t0 := Vector3(-dx * (tw * 0.72), 2.1, -dz * (tw * 0.72))
-			var t1 := Vector3( dx * (tw * 0.72), 2.1,  dz * (tw * 0.72))
+			var t0 := Vector3(-dx * (tw * 0.72), 2.3, -dz * (tw * 0.72))
+			var t1 := Vector3( dx * (tw * 0.72), 2.3,  dz * (tw * 0.72))
 			st.set_color(bark_lo); st.add_vertex(b0)
 			st.set_color(bark_hi); st.add_vertex(t0)
 			st.set_color(bark_lo); st.add_vertex(b1)
@@ -386,38 +386,80 @@ func _stage_generate_metadata(job: Dictionary) -> void:
 	var half: float = WorldLayout.SECTOR_HALF
 	var rng := SeededRng.new(SeededRng.hash_sector_seed(WorldLayout.WORLD_SEED, c.x, c.y))
 
-	var tree_target: int = 86
-	var rock_target: int = 16
+	var tree_target: int = 165
+	var rock_target: int = 30
+	var bush_target: int = 62
 	if biome == "dense_forest":
-		tree_target = 128; rock_target = 20
-	elif biome == "countryside":
-		tree_target = 54; rock_target = 12
-	elif biome == "highway_corridor":
-		tree_target = 64; rock_target = 14
+		tree_target = 230; rock_target = 36; bush_target = 92
+	elif biome == "mountain_range":
+		tree_target = 165; rock_target = 64; bush_target = 48
+	elif biome == "mixed_woodland":
+		tree_target = 190; rock_target = 32; bush_target = 76
 	elif biome == "river_valley":
-		tree_target = 78; rock_target = 22
-	elif biome == "highland_scrub":
-		tree_target = 44; rock_target = 28
+		tree_target = 170; rock_target = 34; bush_target = 82
+	elif biome == "settlement" or biome == "industrial":
+		tree_target = 115; rock_target = 26; bush_target = 58
+	elif biome == "highway_corridor":
+		tree_target = 135; rock_target = 26; bush_target = 56
+	elif biome == "rolling_countryside":
+		tree_target = 140; rock_target = 28; bush_target = 64
 
 	var trees: Array = []
 	var rocks: Array = []
-	var ruins: Array = []
+	var ruins: Array = WorldLayout.get_sector_buildings(c.x, c.y)
 	var colliders: Array = []
 	var trees_state: Dictionary = state_store.get_sector_trees_state(sid) if state_store != null else {}
+
+	# Register building colliders first so trees/rocks never spawn inside buildings
+	for ru in ruins:
+		var rkind: String = str(ru.get("kind", "cottage"))
+		var rx0: float = float(ru["x"])
+		var rz0: float = float(ru["z"])
+		var rw0: float = float(ru["w"])
+		var rd0: float = float(ru["d"])
+		if rkind == "pole":
+			colliders.append({"x": rx0, "z": rz0, "r": 0.28})
+		elif bool(ru.get("enterable", false)):
+			# Perimeter ring around walls leaving front doorway navigable
+			var b_xf := Transform2D(float(ru["rot_y"]), Vector2(rx0, rz0))
+			var hw: float = rw0 * 0.5
+			var hd: float = rd0 * 0.5
+			var pts: Array[Vector2] = [
+				Vector2(-hw, -hd), Vector2(0.0, -hd), Vector2(hw, -hd),
+				Vector2(-hw, 0.0), Vector2(hw, 0.0),
+				Vector2(-hw, hd), Vector2(hw, hd)
+			]
+			for pt_l in pts:
+				var pw: Vector2 = b_xf * pt_l
+				colliders.append({"x": pw.x, "z": pw.y, "r": 0.95})
+		else:
+			colliders.append({"x": rx0, "z": rz0, "r": maxf(rw0, rd0) * 0.44})
 
 	for i in range(tree_target):
 		var placed: bool = false
 		var tx: float = 0.0
 		var tz: float = 0.0
-		for _try in range(10):
-			tx = ctr.x + rng.range_float(-half + 6.0, half - 6.0)
-			tz = ctr.y + rng.range_float(-half + 6.0, half - 6.0)
+		for _try in range(12):
+			tx = ctr.x + rng.range_float(-half + 5.0, half - 5.0)
+			tz = ctr.y + rng.range_float(-half + 5.0, half - 5.0)
 			if WorldLayout.road_factor(tx, tz) > 0.05:
 				continue
 			if c.x == 0 and WorldLayout.is_in_river(tx, tz, 2.5):
 				continue
+			var clear_bldg: bool = true
+			for ru in ruins:
+				if str(ru.get("kind", "")) == "pole":
+					continue
+				var rad_clear: float = maxf(float(ru["w"]), float(ru["d"])) * 0.72 + 2.8
+				var dx_r: float = tx - float(ru["x"])
+				var dz_r: float = tz - float(ru["z"])
+				if dx_r * dx_r + dz_r * dz_r < rad_clear * rad_clear:
+					clear_bldg = false
+					break
+			if not clear_bldg:
+				continue
 			var d_prob: float = WorldLayout.woodland_density(tx, tz)
-			if rng.next_float() <= clampf(d_prob + 0.30, 0.25, 1.0):
+			if rng.next_float() <= clampf(d_prob + 0.34, 0.28, 1.0):
 				placed = true
 				break
 		if not placed:
@@ -425,8 +467,13 @@ func _stage_generate_metadata(job: Dictionary) -> void:
 		var tid: String = "t_%d" % i
 		if str(trees_state.get(tid, "intact")) == "felled":
 			continue
-		var species: int = int(rng.next_float() * 6.0) % 6
-		var scale_v: float = rng.range_float(0.84, 1.38)
+		var sp_roll: float = rng.next_float()
+		var species: int = 0
+		if biome == "mountain_range":
+			species = 0 if sp_roll < 0.44 else (1 if sp_roll < 0.74 else (3 if sp_roll < 0.88 else 5))
+		else:
+			species = int(sp_roll * 6.0) % 6
+		var scale_v: float = rng.range_float(0.84, 1.48)
 		var ty: float = WorldLayout.sample_height(tx, tz)
 		var rot_y: float = rng.range_float(0.0, TAU)
 		trees.append({
@@ -434,69 +481,35 @@ func _stage_generate_metadata(job: Dictionary) -> void:
 			"species": species, "scale": scale_v,
 			"rot_y": rot_y, "tint": rng.range_float(0.0, 1.0)
 		})
-		colliders.append({"x": tx, "z": tz, "r": 0.42 * scale_v})
+		colliders.append({"x": tx, "z": tz, "r": 0.40 * scale_v})
 
 	for i in range(rock_target):
-		var rx: float = ctr.x + rng.range_float(-half + 8.0, half - 8.0)
-		var rz: float = ctr.y + rng.range_float(-half + 8.0, half - 8.0)
+		var rx: float = ctr.x + rng.range_float(-half + 7.0, half - 7.0)
+		var rz: float = ctr.y + rng.range_float(-half + 7.0, half - 7.0)
 		if WorldLayout.road_factor(rx, rz) > 0.08:
 			continue
 		if c.x == 0 and WorldLayout.is_in_river(rx, rz, 0.8):
 			continue
 		var ry: float = WorldLayout.sample_height(rx, rz)
-		var rs: float = rng.range_float(0.75, 1.95)
+		var rs: float = rng.range_float(0.95, 2.85) if biome == "mountain_range" else rng.range_float(0.75, 2.05)
 		rocks.append({
 			"x": rx, "y": ry, "z": rz, "scale": rs,
 			"rot_y": rng.range_float(0.0, TAU),
-			"shade": rng.range_float(0.72, 1.02)
+			"shade": rng.range_float(0.70, 1.04)
 		})
 		colliders.append({"x": rx, "z": rz, "r": 0.88 * rs})
 
-	# Rich multi-part outer landmarks (batched into 1 mesh per sector — zero draw call sprawl!)
-	var hseed: int = SeededRng.hash_sector_seed(WorldLayout.WORLD_SEED + 7, c.x, c.y)
-	if biome == "highway_corridor" and abs(c.x) >= 1:
-		# Roadside utility poles running across the entire 2 km highway corridor
-		for pi in range(5):
-			var px: float = ctr.x - half + 26.0 + float(pi) * 51.0
-			var pz: float = WorldLayout.road_center_z(px) - 7.8
-			var py: float = WorldLayout.sample_height(px, pz)
-			ruins.append({"kind": "pole", "x": px, "y": py, "z": pz, "w": 0.28, "d": 0.28, "h": 7.6, "rot_y": 0.0})
-			colliders.append({"x": px, "z": pz, "r": 0.25})
-		# 2 roadside weathered landmarks per highway sector (barn/silo, gas canopy, or concrete ruin)
-		for li in range(2):
-			var side: float = -1.0 if ((hseed + li) % 2 == 0) else 1.0
-			var ux: float = ctr.x + (-58.0 if li == 0 else 58.0) + rng.range_float(-22.0, 22.0)
-			var uz: float = WorldLayout.road_center_z(ux) + side * rng.range_float(17.0, 32.0)
-			var uy: float = WorldLayout.sample_height(ux, uz)
-			var kind_idx: int = abs(hseed + li * 3) % 3
-			var kind_str: String = "gas_canopy" if kind_idx == 0 else ("barn" if kind_idx == 1 else "house")
-			var uw: float = rng.range_float(8.0, 12.0)
-			var ud: float = rng.range_float(6.0, 8.8)
-			var uh: float = rng.range_float(3.4, 5.2)
-			ruins.append({"kind": kind_str, "x": ux, "y": uy, "z": uz, "w": uw, "d": ud, "h": uh, "rot_y": rng.range_float(-0.18, 0.18)})
-			colliders.append({"x": ux, "z": uz, "r": maxf(uw, ud) * 0.45})
-	elif (biome == "countryside" or biome == "river_valley") and (abs(hseed) % 2 == 0):
-		# Scattered rural homesteads, barns & silos across open countryside sectors
-		var hx: float = ctr.x + rng.range_float(-72.0, 72.0)
-		var hz: float = ctr.y + rng.range_float(-72.0, 72.0)
-		if WorldLayout.road_factor(hx, hz) <= 0.05 and not (c.x == 0 and WorldLayout.is_in_river(hx, hz, 8.0)):
-			var hy: float = WorldLayout.sample_height(hx, hz)
-			var kind_c: String = "barn" if (abs(hseed) % 4 == 0) else "house"
-			ruins.append({"kind": kind_c, "x": hx, "y": hy, "z": hz, "w": 9.5, "d": 7.5, "h": 4.2, "rot_y": rng.range_float(0.0, TAU)})
-			colliders.append({"x": hx, "z": hz, "r": 5.2})
-
 	var bushes: Array = []
-	var bush_target: int = 44 if (biome == "dense_forest" or biome == "river_valley") else 26
 	for bi in range(bush_target):
-		var bx: float = ctr.x + rng.range_float(-half + 8.0, half - 8.0)
-		var bz: float = ctr.y + rng.range_float(-half + 8.0, half - 8.0)
+		var bx: float = ctr.x + rng.range_float(-half + 6.0, half - 6.0)
+		var bz: float = ctr.y + rng.range_float(-half + 6.0, half - 6.0)
 		if WorldLayout.road_factor(bx, bz) > 0.08:
 			continue
-		if c.x == 0 and WorldLayout.is_in_river(bx, bz, 1.5):
+		if c.x == 0 and WorldLayout.is_in_river(bx, bz, 1.4):
 			continue
 		bushes.append({
 			"x": bx, "y": WorldLayout.sample_height(bx, bz) - 0.05, "z": bz,
-			"scale": rng.range_float(0.75, 1.45),
+			"scale": rng.range_float(0.78, 1.56),
 			"rot_y": rng.range_float(0.0, TAU),
 			"tint": rng.range_float(0.0, 1.0)
 		})
@@ -562,13 +575,15 @@ func _splat_color(wx: float, wz: float) -> Color:
 	)
 
 func _far_terrain_color(wx: float, wz: float, h: float) -> Color:
-	var col := Color(0.24, 0.28, 0.20)
+	var col := Color(0.26, 0.32, 0.21)
 	var fd: float = WorldLayout.woodland_density(wx, wz)
-	col = col.lerp(Color(0.14, 0.20, 0.13), clampf(fd * 0.85, 0.0, 0.85))
-	col = col.lerp(Color(0.32, 0.30, 0.26), clampf((h - 4.0) / 14.0, 0.0, 0.65))
+	col = col.lerp(Color(0.13, 0.22, 0.12), clampf(fd * 0.90, 0.0, 0.90))
+	var rock_w: float = WorldLayout.rock_slope_factor(wx, wz)
+	col = col.lerp(Color(0.36, 0.34, 0.31), clampf(rock_w * 0.85, 0.0, 0.85))
+	col = col.lerp(Color(0.45, 0.43, 0.40), clampf((h - 50.0) / 38.0, 0.0, 0.72))
 	var rw: float = WorldLayout.road_factor(wx, wz)
 	if rw > 0.15:
-		col = col.lerp(Color(0.42, 0.37, 0.29), clampf(rw, 0.0, 0.9))
+		col = col.lerp(Color(0.44, 0.38, 0.30), clampf(rw, 0.0, 0.92))
 	return col
 
 func _build_sector_river_mesh(c: Vector2i) -> ArrayMesh:
@@ -631,7 +646,7 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 	var trees: Array = data["trees"]
 	if not trees.is_empty():
 		if lod == SectorLod.FAR:
-			var stride: int = 3
+			var stride: int = 2
 			var count_f: int = int((trees.size() + stride - 1) / stride)
 			var fmm := MultiMesh.new()
 			fmm.transform_format = MultiMesh.TRANSFORM_3D
@@ -647,13 +662,13 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 				var basis := Basis(Vector3.UP, float(t["rot_y"])).scaled(Vector3(s, s, s))
 				fmm.set_instance_transform(idx_f, Transform3D(basis, Vector3(lx, float(t["y"]), lz)))
 				var tv: float = float(t["tint"])
-				fmm.set_instance_color(idx_f, Color(0.84, 0.88, 0.80).lerp(Color(1.02, 0.96, 0.86), tv))
+				fmm.set_instance_color(idx_f, Color(0.80, 0.88, 0.76).lerp(Color(1.04, 0.96, 0.84), tv))
 				idx_f += 1
 			var f_node := MultiMeshInstance3D.new()
 			f_node.name = "FarTreesMM"
 			f_node.multimesh = fmm
 			f_node.material_override = _far_tree_mat
-			f_node.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -12.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 48.0, WorldLayout.SECTOR_SIZE))
+			f_node.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -16.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 210.0, WorldLayout.SECTOR_SIZE))
 			f_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(f_node)
 		else:
@@ -686,7 +701,7 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 					var mn := MultiMeshInstance3D.new()
 					mn.name = "Trees_sp%d" % sp
 					mn.multimesh = mm
-					mn.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -12.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 48.0, WorldLayout.SECTOR_SIZE))
+					mn.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -16.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 210.0, WorldLayout.SECTOR_SIZE))
 					mn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					root.add_child(mn)
 
@@ -711,8 +726,8 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 		rn.name = "RocksMM"
 		rn.multimesh = rmm
 		rn.material_override = _rock_mat
-		rn.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -12.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 36.0, WorldLayout.SECTOR_SIZE))
-		rn.visibility_range_end = 195.0
+		rn.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -16.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 210.0, WorldLayout.SECTOR_SIZE))
+		rn.visibility_range_end = 225.0
 		rn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(rn)
 
@@ -735,41 +750,24 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 		b_node.name = "BushesMM"
 		b_node.multimesh = bmm
 		b_node.material_override = _bush_mat
-		b_node.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -10.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 28.0, WorldLayout.SECTOR_SIZE))
-		b_node.visibility_range_end = 112.0
+		b_node.custom_aabb = AABB(Vector3(-WorldLayout.SECTOR_HALF, -16.0, -WorldLayout.SECTOR_HALF), Vector3(WorldLayout.SECTOR_SIZE, 210.0, WorldLayout.SECTOR_SIZE))
+		b_node.visibility_range_end = 135.0
 		b_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(b_node)
 
-	# Batched multi-part sector landmarks (1 draw call for all barns, houses, canopies & utility poles in sector!)
+	# Batched multi-part sector settlements & landmarks (1 draw call per sector — 8 rich archetypes!)
 	var ruins: Array = data["ruins"]
 	if lod >= SectorLod.MIDDLE and not ruins.is_empty():
 		var rst := SurfaceTool.new()
 		rst.begin(Mesh.PRIMITIVE_TRIANGLES)
 		for ru in ruins:
-			var kind: String = str(ru.get("kind", "house"))
+			var kind: String = str(ru.get("kind", "cottage"))
 			var lpos := Vector3(float(ru["x"]) - ctr.x, float(ru["y"]), float(ru["z"]) - ctr.y)
 			var rw: float = float(ru["w"])
 			var rd: float = float(ru["d"])
 			var rh: float = float(ru["h"])
 			var rxf := Transform3D(Basis(Vector3.UP, float(ru["rot_y"])), lpos)
-			if kind == "pole":
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, rh * 0.48, 0.0), Vector3(0.24, rh, 0.24), Color(0.46, 0.38, 0.30), 1.6)
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, rh - 0.55, 0.0), Vector3(0.14, 0.14, 1.9), Color(0.44, 0.36, 0.28), 1.2)
-			elif kind == "gas_canopy":
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, 4.3, 2.2), Vector3(rw, 0.45, 5.4), Color(0.76, 0.74, 0.70), 2.4)
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(-rw * 0.38, 2.15, 2.2), Vector3(0.36, 4.3, 0.36), Color(0.56, 0.56, 0.54), 1.4)
-				TownBuilder._add_oriented_box(rst, rxf, Vector3( rw * 0.38, 2.15, 2.2), Vector3(0.36, 4.3, 0.36), Color(0.56, 0.56, 0.54), 1.4)
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, 1.55, -2.4), Vector3(rw * 0.72, 3.3, rd * 0.65), Color(0.80, 0.78, 0.74), 2.2)
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, 3.35, -2.4), Vector3(rw * 0.76, 0.35, rd * 0.70), Color(0.60, 0.28, 0.22), 1.8)
-			elif kind == "barn":
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, rh * 0.48 - 0.25, 0.0), Vector3(rw, rh + 0.5, rd), Color(0.54, 0.26, 0.22), 2.6)
-				TownBuilder._add_gable_roof(rst, rxf, rw + 0.4, rd + 0.4, rh, 2.2, 0.45, Color(0.46, 0.40, 0.36))
-				# Companion weathered grain silo
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(rw * 0.5 + 2.6, 4.2, -rd * 0.15), Vector3(3.6, 8.8, 3.6), Color(0.62, 0.62, 0.58), 2.2)
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(rw * 0.5 + 2.6, 9.0, -rd * 0.15), Vector3(2.4, 1.1, 2.4), Color(0.48, 0.44, 0.40), 1.6)
-			else:
-				TownBuilder._add_oriented_box(rst, rxf, Vector3(0.0, rh * 0.48 - 0.25, 0.0), Vector3(rw, rh + 0.5, rd), Color(0.76, 0.74, 0.68), 2.4)
-				TownBuilder._add_gable_roof(rst, rxf, rw + 0.4, rd + 0.4, rh, 1.8, 0.45, Color(0.48, 0.42, 0.38))
+			_add_building_archetype(rst, rxf, kind, rw, rd, rh, bool(ru.get("enterable", false)))
 		var r_mesh: ArrayMesh = rst.commit()
 		if r_mesh != null and r_mesh.get_surface_count() > 0:
 			var rmi := MeshInstance3D.new()
@@ -781,6 +779,169 @@ func _instantiate_sector_nodes(c: Vector2i, sid: String, lod: int, data: Diction
 			root.add_child(rmi)
 
 	return root
+
+func _add_building_archetype(st: SurfaceTool, xf: Transform3D, kind: String, rw: float, rd: float, rh: float, enterable: bool) -> void:
+	var c_stone := Color(0.42, 0.41, 0.39)
+	var c_win := Color(0.10, 0.12, 0.15)
+	var c_trim := Color(0.56, 0.52, 0.46)
+	var c_door := Color(0.30, 0.21, 0.15)
+	var c_roof := Color(0.42, 0.32, 0.28)
+	var c_rust := Color(0.48, 0.28, 0.20)
+	var c_fence := Color(0.38, 0.32, 0.26)
+	var b := TownBuilder
+
+	if kind == "pole":
+		b._add_oriented_box(st, xf, Vector3(0.0, rh * 0.48, 0.0), Vector3(0.24, rh, 0.24), Color(0.42, 0.34, 0.27), 1.6)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh - 0.55, 0.0), Vector3(0.14, 0.14, 2.0), Color(0.38, 0.31, 0.24), 1.2)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh - 0.35, -0.78), Vector3(0.12, 0.24, 0.12), c_stone, 1.0)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh - 0.35,  0.78), Vector3(0.12, 0.24, 0.12), c_stone, 1.0)
+		return
+
+	if kind == "gas_canopy":
+		b._add_oriented_box(st, xf, Vector3(0.0, 0.05, 0.0), Vector3(rw + 2.8, 0.70, rd + 7.2), c_stone, 2.6)
+		b._add_oriented_box(st, xf, Vector3(0.0, 4.4, 2.4), Vector3(rw + 1.0, 0.58, 6.2), Color(0.76, 0.74, 0.68), 2.4)
+		b._add_oriented_box(st, xf, Vector3(0.0, 4.68, 2.4), Vector3(rw + 1.15, 0.24, 6.35), c_rust, 2.2)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.38, 2.2, 2.4), Vector3(0.40, 4.4, 0.40), c_trim, 1.4)
+		b._add_oriented_box(st, xf, Vector3( rw * 0.38, 2.2, 2.4), Vector3(0.40, 4.4, 0.40), c_trim, 1.4)
+		# Fuel pumps on island
+		b._add_oriented_box(st, xf, Vector3(-1.8, 0.9, 2.4), Vector3(0.68, 1.45, 0.52), Color(0.66, 0.26, 0.20), 1.2)
+		b._add_oriented_box(st, xf, Vector3( 1.8, 0.9, 2.4), Vector3(0.68, 1.45, 0.52), Color(0.66, 0.26, 0.20), 1.2)
+		# Convenience booth
+		b._add_oriented_box(st, xf, Vector3(0.0, 1.75, -2.5), Vector3(rw * 0.78, 3.5, rd * 0.68), Color(0.74, 0.72, 0.66), 2.2)
+		b._add_oriented_box(st, xf, Vector3(0.0, 3.65, -2.5), Vector3(rw * 0.84, 0.40, rd * 0.74), c_rust, 1.8)
+		b._add_oriented_box(st, xf, Vector3(-1.6, 1.55, -2.5 + rd * 0.35), Vector3(2.2, 1.4, 0.14), c_win, 1.0)
+		b._add_oriented_box(st, xf, Vector3( 1.8, 1.15, -2.5 + rd * 0.35), Vector3(1.1, 2.1, 0.14), c_door, 1.0)
+		return
+
+	if kind == "barn":
+		b._add_oriented_box(st, xf, Vector3(0.0, -0.35, 0.0), Vector3(rw + 0.6, 1.2, rd + 0.6), c_stone, 2.6)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh * 0.5, 0.0), Vector3(rw, rh, rd), Color(0.52, 0.24, 0.20), 2.6)
+		b._add_gable_roof(st, xf, rw + 0.6, rd + 0.7, rh, 2.8, 0.52, c_roof)
+		# Roof vent cupola
+		b._add_oriented_box(st, xf, Vector3(0.0, rh + 2.85, 0.0), Vector3(1.8, 1.1, 1.8), Color(0.52, 0.24, 0.20), 1.4)
+		b._add_gable_roof(st, xf, 2.1, 2.1, rh + 3.4, 0.6, 0.2, c_roof)
+		# Cross-braced front barn doors
+		b._add_oriented_box(st, xf, Vector3(0.0, 1.65, rd * 0.5 + 0.08), Vector3(3.4, 3.1, 0.16), Color(0.36, 0.16, 0.14), 1.4)
+		b._add_oriented_box(st, xf, Vector3(0.0, 1.65, rd * 0.5 + 0.14), Vector3(0.18, 3.1, 0.12), c_trim, 1.0)
+		# Companion grain silo
+		b._add_oriented_box(st, xf, Vector3(rw * 0.5 + 2.6, 4.4, -rd * 0.12), Vector3(3.6, 9.8, 3.6), Color(0.60, 0.60, 0.56), 2.2)
+		b._add_oriented_box(st, xf, Vector3(rw * 0.5 + 2.6, 9.6, -rd * 0.12), Vector3(2.8, 1.2, 2.8), c_rust, 1.6)
+		# Paddock fence rail along side
+		for fp in [-4.0, 0.0, 4.0]:
+			b._add_oriented_box(st, xf, Vector3(-rw * 0.5 - 2.6, 0.65, fp), Vector3(0.18, 1.4, 0.18), c_fence, 1.0)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.5 - 2.6, 1.05, 0.0), Vector3(0.12, 0.14, 8.2), c_fence, 1.4)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.5 - 2.6, 0.58, 0.0), Vector3(0.12, 0.14, 8.2), c_fence, 1.4)
+		return
+
+	if kind == "warehouse":
+		b._add_oriented_box(st, xf, Vector3(0.0, -0.35, 0.0), Vector3(rw + 1.8, 1.3, rd + 3.0), c_stone, 2.8)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh * 0.5, 0.0), Vector3(rw, rh, rd), Color(0.56, 0.57, 0.55), 2.8)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh + 0.25, 0.0), Vector3(rw + 0.5, 0.52, rd + 0.5), c_rust, 2.6)
+		# Loading bay doors + steel pilasters
+		for bx in [-rw * 0.28, rw * 0.22]:
+			b._add_oriented_box(st, xf, Vector3(bx, 1.9, rd * 0.5 + 0.08), Vector3(3.4, 3.6, 0.18), c_win, 1.4)
+			b._add_oriented_box(st, xf, Vector3(bx, 3.8, rd * 0.5 + 0.35), Vector3(3.8, 0.28, 0.8), c_rust, 1.2)
+		for px in [-rw * 0.48, 0.0, rw * 0.48]:
+			b._add_oriented_box(st, xf, Vector3(px, rh * 0.5, rd * 0.5 + 0.12), Vector3(0.42, rh, 0.32), c_trim, 1.4)
+		# Shipping container & storage tank in side yard
+		b._add_oriented_box(st, xf, Vector3(rw * 0.5 + 2.8, 1.3, 1.5), Vector3(2.5, 2.6, 6.2), Color(0.28, 0.38, 0.42), 1.8)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.5 - 2.6, 2.2, -1.2), Vector3(2.8, 4.4, 2.8), Color(0.62, 0.60, 0.54), 1.8)
+		return
+
+	if kind == "watchtower":
+		# 4 braced corner legs + elevated deck + observation cabin + peaked roof + mast
+		var leg_x: float = rw * 0.42
+		var leg_z: float = rd * 0.42
+		var deck_y: float = rh * 0.68
+		for sx in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				b._add_oriented_box(st, xf, Vector3(sx * leg_x, deck_y * 0.5 - 0.3, sz * leg_z), Vector3(0.36, deck_y + 1.2, 0.36), c_fence, 1.6)
+		for hy in [deck_y * 0.35, deck_y * 0.72]:
+			b._add_oriented_box(st, xf, Vector3(0.0, hy, leg_z), Vector3(rw * 0.88, 0.22, 0.22), c_fence, 1.2)
+			b._add_oriented_box(st, xf, Vector3(0.0, hy, -leg_z), Vector3(rw * 0.88, 0.22, 0.22), c_fence, 1.2)
+			b._add_oriented_box(st, xf, Vector3(leg_x, hy, 0.0), Vector3(0.22, 0.22, rd * 0.88), c_fence, 1.2)
+			b._add_oriented_box(st, xf, Vector3(-leg_x, hy, 0.0), Vector3(0.22, 0.22, rd * 0.88), c_fence, 1.2)
+		b._add_oriented_box(st, xf, Vector3(0.0, deck_y, 0.0), Vector3(rw + 1.0, 0.36, rd + 1.0), Color(0.46, 0.38, 0.30), 1.8)
+		b._add_oriented_box(st, xf, Vector3(0.0, deck_y + 1.65, 0.0), Vector3(rw * 0.78, 2.9, rd * 0.78), Color(0.58, 0.54, 0.46), 1.8)
+		b._add_oriented_box(st, xf, Vector3(0.0, deck_y + 1.85, 0.0), Vector3(rw * 0.82, 0.95, rd * 0.82), c_win, 1.4)
+		b._add_gable_roof(st, xf, rw + 0.8, rd + 0.8, deck_y + 3.1, 1.5, 0.35, c_rust)
+		b._add_oriented_box(st, xf, Vector3(0.0, deck_y + 6.4, 0.0), Vector3(0.14, 4.2, 0.14), c_stone, 1.0)
+		return
+
+	if kind == "ruin":
+		# Partially collapsed brick/concrete shell with broken jagged walls & rubble
+		b._add_oriented_box(st, xf, Vector3(0.0, -0.35, 0.0), Vector3(rw + 0.5, 1.1, rd + 0.5), c_stone, 2.4)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.5 + 0.2, rh * 0.46, 0.0), Vector3(0.42, rh * 0.92, rd), Color(0.56, 0.42, 0.36), 2.2)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh * 0.38, -rd * 0.5 + 0.2), Vector3(rw, rh * 0.76, 0.42), Color(0.54, 0.40, 0.34), 2.2)
+		b._add_oriented_box(st, xf, Vector3(rw * 0.5 - 0.2, rh * 0.26, -rd * 0.18), Vector3(0.42, rh * 0.52, rd * 0.62), Color(0.52, 0.38, 0.32), 2.0)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.22, rh * 0.22, rd * 0.5 - 0.2), Vector3(rw * 0.52, rh * 0.44, 0.42), Color(0.50, 0.38, 0.33), 2.0)
+		# Fallen rubble mounds inside/outside
+		b._add_oriented_box(st, xf, Vector3(rw * 0.25, 0.32, rd * 0.25), Vector3(2.4, 0.68, 2.1), c_stone, 1.4)
+		b._add_oriented_box(st, xf, Vector3(-0.8, 0.26, 0.2), Vector3(1.9, 0.52, 1.6), Color(0.48, 0.38, 0.34), 1.4)
+		return
+
+	if kind == "shop":
+		b._add_oriented_box(st, xf, Vector3(0.0, -0.35, 0.0), Vector3(rw + 0.8, 1.2, rd + 1.2), c_stone, 2.4)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh * 0.5, 0.0), Vector3(rw, rh, rd), Color(0.72, 0.69, 0.62), 2.4)
+		# Parapet cornice roofline
+		b._add_oriented_box(st, xf, Vector3(0.0, rh + 0.38, 0.0), Vector3(rw + 0.35, 0.78, rd + 0.35), c_trim, 2.2)
+		b._add_oriented_box(st, xf, Vector3(0.0, 2.85, rd * 0.5 + 0.88), Vector3(rw * 0.92, 0.26, 1.85), Color(0.58, 0.28, 0.22), 1.8)
+		# Storefront windows & door
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.25, 1.5, rd * 0.5 + 0.08), Vector3(rw * 0.32, 1.6, 0.14), c_win, 1.0)
+		b._add_oriented_box(st, xf, Vector3( rw * 0.25, 1.5, rd * 0.5 + 0.08), Vector3(rw * 0.32, 1.6, 0.14), c_win, 1.0)
+		b._add_oriented_box(st, xf, Vector3(0.0, 1.15, rd * 0.5 + 0.09), Vector3(1.25, 2.2, 0.16), c_door, 1.0)
+		b._add_oriented_box(st, xf, Vector3(rw * 0.22, rh + 1.0, -rd * 0.2), Vector3(1.4, 0.7, 1.4), c_stone, 1.2)
+		return
+
+	if kind == "two_storey":
+		b._add_oriented_box(st, xf, Vector3(0.0, -0.45, 0.0), Vector3(rw + 0.5, 1.4, rd + 0.5), c_stone, 2.4)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh * 0.5, 0.0), Vector3(rw, rh, rd), Color(0.76, 0.73, 0.66), 2.4)
+		b._add_gable_roof(st, xf, rw + 0.7, rd + 0.7, rh, 2.4, 0.48, c_roof)
+		# Brick chimney
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.32, rh + 1.8, -rd * 0.18), Vector3(0.95, 3.6, 0.95), Color(0.50, 0.28, 0.22), 1.4)
+		# Front covered porch
+		b._add_oriented_box(st, xf, Vector3(0.0, 0.20, rd * 0.5 + 1.1), Vector3(rw * 0.76, 0.45, 2.2), c_fence, 1.6)
+		b._add_oriented_box(st, xf, Vector3(0.0, 2.85, rd * 0.5 + 1.1), Vector3(rw * 0.80, 0.24, 2.35), c_roof, 1.6)
+		for px in [-rw * 0.34, rw * 0.34]:
+			b._add_oriented_box(st, xf, Vector3(px, 1.5, rd * 0.5 + 2.0), Vector3(0.24, 2.7, 0.24), c_trim, 1.0)
+		# Upper & lower framed windows
+		for wy in [1.65, 4.35]:
+			for wx in [-rw * 0.28, 0.0, rw * 0.28]:
+				if wy < 2.0 and absf(wx) < 0.5:
+					b._add_oriented_box(st, xf, Vector3(0.0, 1.15, rd * 0.5 + 0.08), Vector3(1.15, 2.2, 0.16), c_door, 1.0)
+				else:
+					b._add_oriented_box(st, xf, Vector3(wx, wy, rd * 0.5 + 0.08), Vector3(1.28, 1.38, 0.14), c_win, 1.0)
+					b._add_oriented_box(st, xf, Vector3(wx, wy - 0.74, rd * 0.5 + 0.12), Vector3(1.48, 0.12, 0.20), c_trim, 1.0)
+		return
+
+	# Default: rural "cottage" or "shed" — if enterable, construct real hollow walkable interior!
+	var body_col := Color(0.60, 0.54, 0.46) if kind == "shed" else Color(0.75, 0.71, 0.63)
+	b._add_oriented_box(st, xf, Vector3(0.0, -0.35, 0.0), Vector3(rw + 0.5, 1.2, rd + 0.5), c_stone, 2.4)
+	if enterable:
+		var wt: float = 0.34
+		# Hollow shell with front doorway opening
+		b._add_oriented_box(st, xf, Vector3(0.0, rh * 0.5, -rd * 0.5), Vector3(rw, rh, wt), body_col, 2.2)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.5, rh * 0.5, 0.0), Vector3(wt, rh, rd), body_col, 2.2)
+		b._add_oriented_box(st, xf, Vector3( rw * 0.5, rh * 0.5, 0.0), Vector3(wt, rh, rd), body_col, 2.2)
+		var seg_w: float = (rw - 1.9) * 0.5
+		b._add_oriented_box(st, xf, Vector3(-(0.95 + seg_w * 0.5), rh * 0.5, rd * 0.5), Vector3(seg_w, rh, wt), body_col, 2.2)
+		b._add_oriented_box(st, xf, Vector3( (0.95 + seg_w * 0.5), rh * 0.5, rd * 0.5), Vector3(seg_w, rh, wt), body_col, 2.2)
+		b._add_oriented_box(st, xf, Vector3(0.0, rh - 0.55, rd * 0.5), Vector3(2.0, 1.1, wt), body_col, 1.4)
+		# Interior floor table & supply crate
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.25, 0.85, -rd * 0.22), Vector3(1.8, 0.14, 1.0), c_fence, 1.2)
+		b._add_oriented_box(st, xf, Vector3( rw * 0.28, 0.45, -rd * 0.26), Vector3(0.9, 0.85, 0.9), c_door, 1.0)
+	else:
+		b._add_oriented_box(st, xf, Vector3(0.0, rh * 0.5, 0.0), Vector3(rw, rh, rd), body_col, 2.4)
+		b._add_oriented_box(st, xf, Vector3(0.0, 1.1, rd * 0.5 + 0.08), Vector3(1.12, 2.1, 0.16), c_door, 1.0)
+	b._add_gable_roof(st, xf, rw + 0.65, rd + 0.65, rh, (1.5 if kind == "shed" else 2.0), 0.48, c_roof)
+	if kind != "shed":
+		b._add_oriented_box(st, xf, Vector3(rw * 0.28, rh + 1.4, -rd * 0.15), Vector3(0.75, 2.6, 0.75), Color(0.50, 0.28, 0.22), 1.2)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.26, 1.55, rd * 0.5 + 0.08), Vector3(1.22, 1.18, 0.14), c_win, 1.0)
+		b._add_oriented_box(st, xf, Vector3( rw * 0.26, 1.55, rd * 0.5 + 0.08), Vector3(1.22, 1.18, 0.14), c_win, 1.0)
+		# Small front stoop & yard fence rail
+		b._add_oriented_box(st, xf, Vector3(0.0, 0.16, rd * 0.5 + 0.9), Vector3(3.2, 0.38, 1.8), c_fence, 1.4)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.5 - 1.6, 0.72, rd * 0.35), Vector3(2.8, 0.14, 0.12), c_fence, 1.2)
+		b._add_oriented_box(st, xf, Vector3(-rw * 0.5 - 3.0, 0.55, rd * 0.35), Vector3(0.18, 1.15, 0.18), c_fence, 1.0)
 
 func get_stats() -> Dictionary:
 	var near_c: int = 0

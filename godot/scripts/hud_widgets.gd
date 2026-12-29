@@ -117,17 +117,17 @@ class SteeringWheelControl:
 			# Classic muscle spoke lightening cutout dot
 			draw_circle(c + d * (r_outer * 0.56), 3.0, Color(0.08, 0.09, 0.11, 0.88))
 
-		# Leather-wrapped rim (dark shadow edge + charcoal grip + top amber stripe marker)
-		draw_arc(c, r_outer - 2.0, 0.0, TAU, 48, Color(0.06, 0.06, 0.07, 0.90), 15.0, true)
-		draw_arc(c, r_outer - 2.0, 0.0, TAU, 48, Color(0.24, 0.22, 0.21, 0.90 if active else 0.78), 11.0, true)
-		draw_arc(c, r_outer - 2.0, rot - PI * 0.5 - 0.14, rot - PI * 0.5 + 0.14, 12, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.96), 11.2, true)
+		# Leather-wrapped rim (thicker comfortable grip + top amber stripe marker)
+		draw_arc(c, r_outer - 2.0, 0.0, TAU, 52, Color(0.05, 0.055, 0.065, 0.92), 19.0, true)
+		draw_arc(c, r_outer - 2.0, 0.0, TAU, 52, Color(0.24, 0.22, 0.21, 0.94 if active else 0.82), 14.0, true)
+		draw_arc(c, r_outer - 2.0, rot - PI * 0.5 - 0.16, rot - PI * 0.5 + 0.16, 12, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.98), 14.2, true)
 		# Inner rim highlight ring
-		draw_arc(c, r_outer - 7.5, 0.0, TAU, 44, Color(0.62, 0.64, 0.66, 0.26), 1.2, true)
+		draw_arc(c, r_outer - 9.0, 0.0, TAU, 48, Color(0.68, 0.70, 0.72, 0.30), 1.4, true)
 
 		# Center horn cap
-		draw_circle(c, 21.0, Color(0.07, 0.08, 0.10, 0.94))
-		draw_arc(c, 21.0, 0.0, TAU, 24, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.82 if active else 0.44), 2.0, true)
-		draw_circle(c, 6.0, Color(0.76, 0.78, 0.80, 0.65))
+		draw_circle(c, 25.0, Color(0.07, 0.08, 0.10, 0.95))
+		draw_arc(c, 25.0, 0.0, TAU, 24, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.86 if active else 0.48), 2.2, true)
+		draw_circle(c, 7.5, Color(0.80, 0.82, 0.84, 0.72))
 
 
 class AnalogJoystickControl:
@@ -192,22 +192,22 @@ class AnalogJoystickControl:
 		for k in range(4):
 			var a: float = float(k) * PI * 0.5
 			var tip: Vector2 = c + Vector2(cos(a), sin(a)) * (r - 6.0)
-			var perp := Vector2(-sin(a), cos(a)) * 4.2
-			var base_p: Vector2 = c + Vector2(cos(a), sin(a)) * (r - 12.0)
-			draw_polyline(PackedVector2Array([base_p - perp, tip, base_p + perp]), Color(0.88, 0.88, 0.84, 0.30), 1.4, true)
+			var perp := Vector2(-sin(a), cos(a)) * 5.2
+			var base_p: Vector2 = c + Vector2(cos(a), sin(a)) * (r - 14.0)
+			draw_polyline(PackedVector2Array([base_p - perp, tip, base_p + perp]), Color(0.90, 0.90, 0.86, 0.36), 1.8, true)
 
 		# Direction glow arc when pushed
 		if move_vector.length() > 0.08:
 			var ang: float = atan2(move_vector.y, move_vector.x)
-			draw_arc(c, r, ang - 0.35, ang + 0.35, 16, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.78), 3.0, true)
+			draw_arc(c, r, ang - 0.38, ang + 0.38, 16, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.88), 3.8, true)
 
-		# Thumb puck
+		# Enlarged tactile thumb puck
 		var kc: Vector2 = c + _knob_off
-		var kr: float = 24.0
-		draw_circle(kc + Vector2(0.0, 2.0), kr + 2.0, Color(0.0, 0.0, 0.0, 0.32))
-		draw_circle(kc, kr, Color(0.14, 0.16, 0.18, 0.82) if not active else Color(0.90, 0.64, 0.22, 0.86))
-		draw_arc(kc, kr, 0.0, TAU, 28, Color(0.96, 0.86, 0.60, 0.85 if active else 0.45), 2.0, true)
-		draw_circle(kc, 7.0, Color(0.96, 0.94, 0.88, 0.52 if not active else 0.86))
+		var kr: float = clampf(minf(size.x, size.y) * 0.175, 24.0, 34.0)
+		draw_circle(kc + Vector2(0.0, 2.5), kr + 2.5, Color(0.0, 0.0, 0.0, 0.38))
+		draw_circle(kc, kr, Color(0.14, 0.16, 0.18, 0.86) if not active else Color(0.92, 0.64, 0.22, 0.92))
+		draw_arc(kc, kr, 0.0, TAU, 32, Color(0.98, 0.88, 0.62, 0.92 if active else 0.54), 2.4, true)
+		draw_circle(kc, kr * 0.30, Color(0.98, 0.96, 0.90, 0.60 if not active else 0.92))
 
 
 class VectorIconOverlay:
@@ -319,9 +319,9 @@ class VectorIconOverlay:
 		if label_text != "":
 			var font: Font = ThemeDB.fallback_font
 			if font != null:
-				var fsz: int = 10
+				var fsz: int = 12 if minf(size.x, size.y) >= 72.0 else 10
 				var tw: float = font.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
-				draw_string(font, Vector2((size.x - tw) * 0.5, size.y - 8.0), label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, Color(tint.r, tint.g, tint.b, 0.92))
+				draw_string(font, Vector2((size.x - tw) * 0.5, size.y - (10.0 if fsz >= 12 else 7.0)), label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, Color(tint.r, tint.g, tint.b, 0.96))
 
 
 class SpeedometerCluster:
@@ -387,29 +387,29 @@ class SpeedometerCluster:
 
 		# Bold centered digital KM/H readout
 		var spd_str: String = "%d" % int(round(speed_kmh))
-		var spd_w: float = font.get_string_size(spd_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
-		draw_string(font, Vector2(c.x - spd_w * 0.5 - 12.0, c.y - 6.0), spd_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, COL_TEXT)
+		var spd_w: float = font.get_string_size(spd_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
+		draw_string(font, Vector2(c.x - spd_w * 0.5 - 14.0, c.y - 8.0), spd_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, COL_TEXT)
 
 		# Gear badge + KM/H micro-unit beside digits
-		draw_rect(Rect2(Vector2(c.x + 26.0, c.y - 30.0), Vector2(22.0, 20.0)), Color(0.90, 0.64, 0.22, 0.24), true)
-		draw_rect(Rect2(Vector2(c.x + 26.0, c.y - 30.0), Vector2(22.0, 20.0)), Color(0.94, 0.68, 0.24, 0.82), false, 1.0)
-		var gw: float = font.get_string_size(gear_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-		draw_string(font, Vector2(c.x + 37.0 - gw * 0.5, c.y - 15.0), gear_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_AMBER)
-		draw_string(font, Vector2(c.x + 24.0, c.y - 2.0), "KM/H", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, COL_MUTED)
+		draw_rect(Rect2(Vector2(c.x + 28.0, c.y - 36.0), Vector2(26.0, 24.0)), Color(0.90, 0.64, 0.22, 0.26), true)
+		draw_rect(Rect2(Vector2(c.x + 28.0, c.y - 36.0), Vector2(26.0, 24.0)), Color(0.94, 0.68, 0.24, 0.88), false, 1.4)
+		var gw: float = font.get_string_size(gear_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		draw_string(font, Vector2(c.x + 41.0 - gw * 0.5, c.y - 18.0), gear_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, COL_AMBER)
+		draw_string(font, Vector2(c.x + 25.0, c.y - 1.0), "KM/H", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, COL_MUTED)
 
 		# Turn indicator triangles
-		var l_col := Color(1.0, 0.72, 0.14, 1.0) if (ind_mode == -1 and ind_blink) else Color(0.28, 0.32, 0.32, 0.35)
-		var r_col := Color(1.0, 0.72, 0.14, 1.0) if (ind_mode == 1 and ind_blink) else Color(0.28, 0.32, 0.32, 0.35)
-		draw_colored_polygon(PackedVector2Array([Vector2(14.0, 18.0), Vector2(24.0, 12.0), Vector2(24.0, 24.0)]), l_col)
-		draw_colored_polygon(PackedVector2Array([Vector2(w - 14.0, 18.0), Vector2(w - 24.0, 12.0), Vector2(w - 24.0, 24.0)]), r_col)
+		var l_col := Color(1.0, 0.72, 0.14, 1.0) if (ind_mode == -1 and ind_blink) else Color(0.28, 0.32, 0.32, 0.38)
+		var r_col := Color(1.0, 0.72, 0.14, 1.0) if (ind_mode == 1 and ind_blink) else Color(0.28, 0.32, 0.32, 0.38)
+		draw_colored_polygon(PackedVector2Array([Vector2(14.0, 20.0), Vector2(28.0, 12.0), Vector2(28.0, 28.0)]), l_col)
+		draw_colored_polygon(PackedVector2Array([Vector2(w - 14.0, 20.0), Vector2(w - 28.0, 12.0), Vector2(w - 28.0, 28.0)]), r_col)
 
 		# Bottom real status strip: HL, HB, Surface
-		var hl_col: Color = Color(0.98, 0.86, 0.40, 0.96) if headlights_on else Color(0.45, 0.48, 0.48, 0.48)
-		var hb_col: Color = Color(0.96, 0.30, 0.26, 0.98) if handbrake_on else Color(0.45, 0.48, 0.48, 0.42)
-		draw_string(font, Vector2(14.0, h - 8.0), "HL", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, hl_col)
-		var sw: float = font.get_string_size(surface_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
-		draw_string(font, Vector2((w - sw) * 0.5, h - 8.0), surface_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, COL_MUTED)
-		draw_string(font, Vector2(w - 30.0, h - 8.0), "HB", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, hb_col)
+		var hl_col: Color = Color(0.98, 0.86, 0.40, 0.98) if headlights_on else Color(0.45, 0.48, 0.48, 0.50)
+		var hb_col: Color = Color(0.96, 0.30, 0.26, 0.98) if handbrake_on else Color(0.45, 0.48, 0.48, 0.46)
+		draw_string(font, Vector2(16.0, h - 10.0), "HL", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, hl_col)
+		var sw: float = font.get_string_size(surface_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		draw_string(font, Vector2((w - sw) * 0.5, h - 10.0), surface_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, COL_MUTED)
+		draw_string(font, Vector2(w - 34.0, h - 10.0), "HB", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, hb_col)
 
 
 class CompassStrip:
@@ -419,7 +419,7 @@ class CompassStrip:
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		custom_minimum_size = Vector2(216, 24)
+		custom_minimum_size = Vector2(272, 28)
 		clip_contents = true
 
 	func set_heading(yaw_rad: float) -> void:
@@ -460,10 +460,10 @@ class CompassStrip:
 				var x: float = cx + diff * px_per_deg
 				var edge_a: float = clampf(1.0 - absf(diff) / 56.0, 0.18, 1.0)
 				var is_card: bool = lbl.length() == 1
-				var fsz: int = 10 if is_card else 8
-				var col: Color = Color(0.96, 0.68, 0.24, edge_a) if lbl == "N" else (Color(0.95, 0.94, 0.90, edge_a) if is_card else Color(0.70, 0.74, 0.72, edge_a * 0.85))
+				var fsz: int = 12 if is_card else 9
+				var col: Color = Color(0.98, 0.70, 0.24, edge_a) if lbl == "N" else (Color(0.96, 0.95, 0.90, edge_a) if is_card else Color(0.76, 0.80, 0.78, edge_a * 0.90))
 				var tw: float = font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
-				draw_string(font, Vector2(x - tw * 0.5, 13.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, col)
+				draw_string(font, Vector2(x - tw * 0.5, 16.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, col)
 		# Center amber reference chevron
-		draw_colored_polygon(PackedVector2Array([Vector2(cx - 4.0, 0.0), Vector2(cx + 4.0, 0.0), Vector2(cx, 5.0)]), Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.96))
+		draw_colored_polygon(PackedVector2Array([Vector2(cx - 5.0, 0.0), Vector2(cx + 5.0, 0.0), Vector2(cx, 6.0)]), Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.98))
 

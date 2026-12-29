@@ -21,17 +21,17 @@ const GROUND_SIZE: float = 256.0
 const HALF_WORLD: float = 128.0
 const PLAYER_BOUND: float = 122.0 # Legacy origin-sector inner rim constant (preserved for E1-E5 references)
 
-# E2 Wilderness Expansion counts (all instanced via MultiMeshInstance3D)
-const TREE_COUNT: int = 760
-const ROCK_COUNT: int = 145
-const BUSH_COUNT: int = 185
-const FALLEN_LOG_COUNT: int = 34
-const STUMP_COUNT: int = 44
-const FERN_COUNT: int = 260
-const GRASS_TUFT_COUNT: int = 460
-const BRANCH_COUNT: int = 180
-const STONE_PATCH_COUNT: int = 140
-const DEBRIS_COUNT: int = 240
+# E2/Overhaul Wilderness Expansion counts (all instanced via MultiMeshInstance3D)
+const TREE_COUNT: int = 1280
+const ROCK_COUNT: int = 220
+const BUSH_COUNT: int = 320
+const FALLEN_LOG_COUNT: int = 54
+const STUMP_COUNT: int = 68
+const FERN_COUNT: int = 380
+const GRASS_TUFT_COUNT: int = 680
+const BRANCH_COUNT: int = 260
+const STONE_PATCH_COUNT: int = 180
+const DEBRIS_COUNT: int = 360
 const TARGET_COUNT: int = 50
 
 const CHUNK_GRID: int = 4
@@ -144,18 +144,36 @@ const TREE_SPECIES_NAMES: Array[String] = [
 
 # Deterministic grove centers (dense forest clusters) & small sunlit woodland glades
 const GROVE_CENTERS: Array[Vector3] = [
-	Vector3(-56.0, -48.0, 44.0), # Dense NW conifer/mixed stand
-	Vector3( 12.0, -64.0, 46.0), # North ridge old-growth timber
-	Vector3( 66.0, -34.0, 40.0), # NE mixed ridge woods
-	Vector3(-72.0,  34.0, 42.0), # SW woodland beyond road
-	Vector3( 58.0,  58.0, 46.0), # SE deep pine & hollow woods
-	Vector3(-12.0,  76.0, 38.0)  # South hollow margin stand
+	Vector3(-56.0, -48.0, 48.0), # Dense NW conifer/mixed stand
+	Vector3( 12.0, -64.0, 52.0), # North ridge old-growth timber
+	Vector3( 66.0, -34.0, 46.0), # NE mixed ridge woods
+	Vector3(-72.0,  34.0, 44.0), # SW woodland beyond road
+	Vector3( 58.0,  58.0, 52.0), # SE deep pine & hollow woods
+	Vector3(-12.0,  76.0, 44.0), # South hollow margin stand
+	Vector3( 96.0, -86.0, 44.0), # Far NE ridge pines
+	Vector3(-98.0, -88.0, 46.0), # Far NW slope timber
+	Vector3( 96.0,  86.0, 46.0)  # Far SE deep woodland
 ]
 
 const GLADE_CLEARINGS: Array[Vector3] = [
-	Vector3(-32.0, -24.0, 15.0), # NW sunlit trail glade
-	Vector3( 36.0, -14.0, 13.5), # East woodland meadow opening
-	Vector3( 16.0,  46.0, 16.0)  # South swale open grassy clearing
+	Vector3(-32.0, -24.0, 14.0), # NW sunlit trail glade
+	Vector3( 36.0, -14.0, 12.5), # East woodland meadow opening
+	Vector3( 16.0,  46.0, 14.5)  # South swale open grassy clearing
+]
+
+# Deterministic outer settlements spanning all quadrants of the 2 km x 2 km world.
+# Shared identically by SectorManager (3D buildings), Minimap, and WorldMapScreen!
+const OUTER_SETTLEMENTS: Array[Dictionary] = [
+	{"id": "pinecrest", "name": "Pinecrest Village", "x": -256.0, "z": -256.0, "radius": 58.0, "style": "village", "sx": -1, "sz": -1, "count": 6, "link": Vector2(-256.0, 12.0)},
+	{"id": "northgate", "name": "Northgate Outpost", "x": 16.0, "z": -508.0, "radius": 58.0, "style": "outpost", "sx": 0, "sz": -2, "count": 6, "link": Vector2(16.0, 14.0)},
+	{"id": "cedar_hollow", "name": "Cedar Hollow", "x": 284.0, "z": -274.0, "radius": 54.0, "style": "hamlet", "sx": 1, "sz": -1, "count": 5, "link": Vector2(284.0, 14.0)},
+	{"id": "ridgeview", "name": "Ridgeview Crossing", "x": 512.0, "z": -38.0, "radius": 64.0, "style": "town", "sx": 2, "sz": 0, "count": 7, "link": Vector2(512.0, 14.0)},
+	{"id": "ashford", "name": "Ashford Station", "x": -512.0, "z": 36.0, "radius": 64.0, "style": "town", "sx": -2, "sz": 0, "count": 7, "link": Vector2(-512.0, 14.0)},
+	{"id": "westfork", "name": "Westfork Farms", "x": -278.0, "z": 282.0, "radius": 60.0, "style": "farm", "sx": -1, "sz": 1, "count": 5, "link": Vector2(-278.0, 14.0)},
+	{"id": "millpond", "name": "Millpond Landing", "x": 22.0, "z": 484.0, "radius": 58.0, "style": "village", "sx": 0, "sz": 2, "count": 6, "link": Vector2(22.0, 14.0)},
+	{"id": "brambleton", "name": "Brambleton Ruins", "x": 506.0, "z": 476.0, "radius": 60.0, "style": "ruins", "sx": 2, "sz": 2, "count": 6, "link": Vector2(506.0, 14.0)},
+	{"id": "ironworks", "name": "Old Ironworks", "x": -754.0, "z": -282.0, "radius": 66.0, "style": "industrial", "sx": -3, "sz": -1, "count": 5, "link": Vector2(-754.0, 14.0)},
+	{"id": "highpass", "name": "Highpass Watch", "x": 748.0, "z": -506.0, "radius": 52.0, "style": "watch", "sx": 3, "sz": -2, "count": 4, "link": Vector2(512.0, -38.0)}
 ]
 
 var trees: Array[Dictionary] = []
@@ -238,34 +256,81 @@ static func sample_height(x: float, z: float) -> float:
 	var valley_x: float = exp(-pow((x - 14.0) / 56.0, 2.0))
 	h -= south_hollow * valley_x * 2.1
 
-	# Higher wooded ridge behind the shelter (north flank)
-	var north_ridge: float = clampf((-z - 26.0) / 48.0, 0.0, 1.0)
-	h += north_ridge * north_ridge * 4.4
+	# Higher wooded ridge behind the shelter (north flank — stronger mountain backdrop)
+	var north_ridge: float = clampf((-z - 22.0) / 48.0, 0.0, 1.0)
+	h += north_ridge * north_ridge * 7.8
 
-	# Preserve exact E1-E5 origin sector rim inside [-128, +128], then smoothly taper off
-	# across 128..196 m so adjacent E6 sectors connect with zero cliff or seam!
+	# Preserve exact E1-E5 origin sector rim inside [-128, +128], then smoothly transition
+	# into dramatic mountain ranges, rocky ridges, valleys & foothills across the 2 km world!
 	var edge_d: float = maxf(absf(x), absf(z))
 	var rim: float = clampf((edge_d - 84.0) / 44.0, 0.0, 1.0)
 	var rim_fade_out: float = 1.0 - clampf((edge_d - 128.0) / 68.0, 0.0, 1.0)
 	rim_fade_out = rim_fade_out * rim_fade_out * (3.0 - 2.0 * rim_fade_out)
-	h += rim * rim * 6.8 * rim_fade_out
+	h += rim * rim * 8.4 * rim_fade_out
 
-	# Extra broad macro countryside relief only in outer streamed sectors (zero change inside +-128 m)
+	# Dramatic multi-range mountains, ridges, cliffs & alpine valleys in outer sectors (seamless at ±128 m)
 	if edge_d > 128.0:
-		var outer_w: float = clampf((edge_d - 128.0) / 96.0, 0.0, 1.0)
+		var outer_w: float = clampf((edge_d - 128.0) / 118.0, 0.0, 1.0)
 		outer_w = outer_w * outer_w * (3.0 - 2.0 * outer_w)
-		var macro_hill: float = sin(x * 0.0085 + 0.9) * cos(z * 0.0078 - 0.4) * 7.8
-		macro_hill += sin((x - z) * 0.0052 + 1.3) * 4.2
-		h += macro_hill * outer_w
-		# Gentle outer 2 km playable border foothills framing the 2,000 m x 2,000 m core
-		var world_rim: float = clampf((edge_d - 920.0) / 104.0, 0.0, 1.0)
-		h += world_rim * world_rim * 18.0
 
-	# Keep road subtly banked/flat across terrain swells
+		# Broad valley / ridge structure (ridged multifractal-like sine folds)
+		var r1: float = 1.0 - absf(sin(x * 0.0044 + z * 0.0019 + 0.55))
+		var r2: float = 1.0 - absf(sin(x * 0.0022 - z * 0.0048 + 1.35))
+		var r3: float = 0.5 + 0.5 * sin(x * 0.0115 - z * 0.0092 + 0.7)
+		var ridged: float = pow(r1 * 0.60 + r2 * 0.40, 1.45)
+
+		# Rolling countryside hills + mid-scale ridges
+		var macro_hill: float = sin(x * 0.0078 + 0.9) * cos(z * 0.0072 - 0.4) * 14.5
+		macro_hill += sin((x - z) * 0.0048 + 1.3) * 9.5
+		macro_hill += (r3 - 0.5) * 8.5
+
+		# Dramatic outer mountain massifs (clearly visible from spawn across all 4 horizons)
+		var mtn_ring: float = clampf((edge_d - 220.0) / 520.0, 0.0, 1.0)
+		mtn_ring = mtn_ring * mtn_ring * (2.4 - 1.4 * mtn_ring)
+		var north_range: float = clampf((-z - 190.0) / 420.0, 0.0, 1.0)
+		var east_range: float = clampf((x - 290.0) / 480.0, 0.0, 1.0)
+		var west_range: float = clampf((-x - 310.0) / 480.0, 0.0, 1.0)
+		var south_range: float = clampf((z - 280.0) / 460.0, 0.0, 1.0)
+		var range_boost: float = maxf(maxf(north_range * 1.15, east_range * 0.96), maxf(west_range * 0.92, south_range * 0.84))
+		var peak_h: float = (ridged * (38.0 + 54.0 * range_boost) + mtn_ring * 24.0)
+
+		# Carve gentle highway valley pass so main E-W road stays scenic and drivable
+		var road_pass_d: float = absf(z - rc_z)
+		var pass_carve: float = 1.0 - clampf((road_pass_d - 18.0) / 96.0, 0.0, 1.0)
+		pass_carve = pass_carve * pass_carve * (3.0 - 2.0 * pass_carve)
+
+		# Carve broad river valley along sx == 0 so Millbrook Creek winds through natural gorges
+		var rv_d: float = absf(x - river_center_x(z))
+		var rv_carve: float = 1.0 - clampf((rv_d - 22.0) / 88.0, 0.0, 1.0)
+		rv_carve = rv_carve * rv_carve * (3.0 - 2.0 * rv_carve)
+
+		var valley_atten: float = (1.0 - pass_carve * 0.84) * (1.0 - rv_carve * 0.72)
+		h += (macro_hill * 0.55 + (macro_hill * 0.45 + peak_h) * valley_atten) * outer_w
+
+		# Dramatic outer perimeter mountain walls framing the 2,000 m x 2,000 m world boundary
+		var world_rim: float = clampf((edge_d - 840.0) / 184.0, 0.0, 1.0)
+		h += world_rim * world_rim * (38.0 + 26.0 * ridged)
+
+	# Keep road subtly banked/flat across terrain swells & mountain passes
 	var base_elev: float = maxf(0.0, (h + 1.85) * pad_blend)
-	var road_bank: float = clampf(1.0 - maxf(0.0, absf(z - rc_z) - ROAD_HALF_WIDTH) / 7.5, 0.0, 1.0)
-	var road_elev: float = maxf(0.0, (sin(x * 0.019) * 0.85 + 0.35) * clampf((absf(x) - 18.0) / 38.0, 0.0, 1.0))
-	var elev: float = lerpf(base_elev, road_elev, road_bank * 0.82)
+	var road_bank: float = clampf(1.0 - maxf(0.0, absf(z - rc_z) - ROAD_HALF_WIDTH) / 11.0, 0.0, 1.0)
+	var road_elev: float = maxf(0.0, (sin(x * 0.015) * 1.45 + 0.55 + sin(x * 0.0042) * 3.8) * clampf((absf(x) - 18.0) / 48.0, 0.0, 1.0))
+	var elev: float = lerpf(base_elev, road_elev, road_bank * 0.90)
+
+	# Smooth flat graded pads under each outer settlement so buildings sit cleanly on terrain
+	if edge_d > 140.0:
+		for st_info in OUTER_SETTLEMENTS:
+			var sdx: float = x - float(st_info["x"])
+			var sdz: float = z - float(st_info["z"])
+			var sr: float = float(st_info["radius"])
+			var sd: float = sqrt(sdx * sdx + sdz * sdz)
+			if sd < sr + 32.0:
+				var sw: float = 1.0 - clampf((sd - sr * 0.72) / (sr * 0.28 + 32.0), 0.0, 1.0)
+				sw = sw * sw * (3.0 - 2.0 * sw)
+				var s_target: float = clampf(elev * 0.35 + 2.6, 1.4, 18.0)
+				if str(st_info["style"]) == "watch":
+					s_target = clampf(elev * 0.55 + 10.0, 8.0, 34.0)
+				elev = lerpf(elev, s_target, sw * 0.92)
 
 	# E3: Gently grade the abandoned town plateau so streets, curbs, and foundations never float
 	var tdx: float = maxf(0.0, maxf(TOWN_MIN_X - x, x - TOWN_MAX_X))
@@ -404,7 +469,23 @@ static func road_factor(x: float, z: float) -> float:
 		var fld: float = absf(z - FARM_EAST_LINK_Z)
 		if fld < 3.4:
 			flink_f = (1.0 if fld <= 2.0 else 1.0 - clampf((fld - 2.0) / 1.4, 0.0, 1.0)) * 0.96
-	return clampf(maxf(maxf(main_f, ind_f), maxf(farm_f, flink_f)), 0.0, 1.0)
+	# Outer settlement connecting dirt/gravel tracks so all villages link to the highway
+	var track_f: float = secondary_road_factor(x, z)
+	return clampf(maxf(maxf(maxf(main_f, ind_f), maxf(farm_f, flink_f)), track_f), 0.0, 1.0)
+
+static func secondary_road_factor(x: float, z: float) -> float:
+	if maxf(absf(x), absf(z)) < 118.0:
+		return 0.0
+	var p := Vector2(x, z)
+	var best: float = 0.0
+	for st_info in OUTER_SETTLEMENTS:
+		var a := Vector2(float(st_info["x"]), float(st_info["z"]))
+		var b: Vector2 = st_info["link"]
+		var d: float = _dist_to_segment(p, a, b)
+		if d < 4.4:
+			var w: float = (1.0 if d <= 2.2 else 1.0 - clampf((d - 2.2) / 2.2, 0.0, 1.0)) * 0.88
+			best = maxf(best, w)
+	return best
 
 static func _dist_to_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
 	var ab: Vector2 = b - a
@@ -468,16 +549,26 @@ static func woodland_density(x: float, z: float) -> float:
 
 	# Organic wave breakup so groves never form geometric circles
 	var breakup: float = 0.5 + 0.5 * (sin(x * 0.048 + 0.8) * cos(z * 0.042 - 0.5))
-	var edge_forest: float = clampf((maxf(absf(x), absf(z)) - 68.0) / 48.0, 0.0, 1.0) * 0.55
-	var density: float = clampf(0.18 + grove_w * 0.72 + (breakup - 0.5) * 0.24 + edge_forest, 0.0, 1.0)
+	var edge_forest: float = clampf((maxf(absf(x), absf(z)) - 52.0) / 44.0, 0.0, 1.0) * 0.68
+	var density: float = clampf(0.32 + grove_w * 0.64 + (breakup - 0.5) * 0.24 + edge_forest, 0.0, 1.0)
 
-	# E6 outer sector macro biome modulation so surrounding 2 km countryside feels varied
+	# E6 outer sector macro biome modulation — lush forests sweeping hills, valleys & mountain flanks
 	var edge_d: float = maxf(absf(x), absf(z))
 	if edge_d > 128.0:
 		var blend_out: float = clampf((edge_d - 128.0) / 64.0, 0.0, 1.0)
-		var macro_bio: float = 0.5 + 0.5 * sin(x * 0.0072 + 0.5) * cos(z * 0.0068 - 0.9)
-		var detail_bio: float = 0.5 + 0.5 * sin(x * 0.021 - z * 0.017 + 1.4)
-		var outer_d: float = clampf(0.14 + macro_bio * 0.62 + (detail_bio - 0.5) * 0.30, 0.06, 0.94)
+		var macro_bio: float = 0.5 + 0.5 * sin(x * 0.0068 + 0.5) * cos(z * 0.0064 - 0.9)
+		var detail_bio: float = 0.5 + 0.5 * sin(x * 0.022 - z * 0.018 + 1.4)
+		var elev_here: float = sample_height(x, z)
+		var treeline_fade: float = 1.0 - clampf((elev_here - 56.0) / 40.0, 0.0, 0.72)
+		var outer_d: float = clampf((0.36 + macro_bio * 0.54 + (detail_bio - 0.5) * 0.28) * treeline_fade, 0.14, 0.98)
+		# Keep settlement yards lightly open around buildings
+		for st_info in OUTER_SETTLEMENTS:
+			var sdx: float = x - float(st_info["x"])
+			var sdz: float = z - float(st_info["z"])
+			var sr: float = float(st_info["radius"]) * 0.72
+			var sd: float = sqrt(sdx * sdx + sdz * sdz)
+			if sd < sr:
+				outer_d *= lerpf(0.18, 1.0, clampf(sd / sr, 0.0, 1.0))
 		density = lerpf(density, outer_d, blend_out)
 
 	# Carve natural small sunlit glades between clusters
@@ -594,14 +685,16 @@ static func forest_floor_factor(x: float, z: float) -> float:
 
 static func rock_slope_factor(x: float, z: float) -> float:
 	var h0: float = sample_height(x, z)
-	var hx: float = sample_height(x + 1.5, z) - h0
-	var hz: float = sample_height(x, z + 1.5) - h0
-	var slope: float = sqrt(hx * hx + hz * hz) / 1.5
-	var slope_w: float = clampf((slope - 0.22) / 0.30, 0.0, 1.0)
-	var ridge_w: float = clampf((h0 - 5.2) / 4.0, 0.0, 1.0) * 0.72
+	var hx: float = sample_height(x + 2.0, z) - h0
+	var hz: float = sample_height(x, z + 2.0) - h0
+	var slope: float = sqrt(hx * hx + hz * hz) / 2.0
+	var slope_w: float = clampf((slope - 0.19) / 0.24, 0.0, 1.0)
+	var ridge_w: float = clampf((h0 - 16.0) / 24.0, 0.0, 1.0) * 0.88
+	var cliff_w: float = clampf((h0 - 42.0) / 18.0, 0.0, 1.0) * 0.95
+	var origin_ridge: float = clampf((h0 - 5.2) / 4.0, 0.0, 1.0) * 0.55 if maxf(absf(x), absf(z)) < 140.0 else 0.0
 	# Subtle rocky outcrops along woodland flanks
-	var outcrop: float = maxf(0.0, sin(x * 0.095 + 0.7) * cos(z * 0.088 - 1.3) - 0.72) * 1.6
-	return clampf(maxf(maxf(slope_w, ridge_w), outcrop), 0.0, 0.95)
+	var outcrop: float = maxf(0.0, sin(x * 0.095 + 0.7) * cos(z * 0.088 - 1.3) - 0.72) * 1.5
+	return clampf(maxf(maxf(slope_w, ridge_w), maxf(maxf(cliff_w, origin_ridge), outcrop)), 0.0, 0.96)
 
 static func chunk_index_for(x: float, z: float) -> int:
 	var cx: int = clampi(int((x + HALF_WORLD) / CHUNK_SIZE), 0, CHUNK_GRID - 1)
@@ -632,22 +725,164 @@ static func sector_bounds(c: Vector2i) -> Rect2:
 	var ctr: Vector2 = sector_center(c)
 	return Rect2(ctr.x - SECTOR_HALF, ctr.y - SECTOR_HALF, SECTOR_SIZE, SECTOR_SIZE)
 
+static func get_settlement_in_sector(sx: int, sz: int) -> Dictionary:
+	for st_info in OUTER_SETTLEMENTS:
+		if int(st_info["sx"]) == sx and int(st_info["sz"]) == sz:
+			return st_info
+	return {}
+
+static func get_sector_buildings(sx: int, sz: int) -> Array[Dictionary]:
+	## Single deterministic source of truth for outer-sector buildings shared by SectorManager, Minimap & WorldMapScreen!
+	var out: Array[Dictionary] = []
+	if sx == 0 and sz == 0:
+		return out
+	var biome: String = sector_biome(sx, sz)
+	var ctr: Vector2 = sector_center(Vector2i(sx, sz))
+	var rng := SeededRng.new(SeededRng.hash_sector_seed(WORLD_SEED + 7, sx, sz))
+	var st_info: Dictionary = get_settlement_in_sector(sx, sz)
+	if not st_info.is_empty():
+		var scx: float = float(st_info["x"])
+		var scz: float = float(st_info["z"])
+		var style: String = str(st_info["style"])
+		var count: int = int(st_info["count"])
+		var placed: Array[Vector2] = []
+		var ring_ang0: float = rng.range_float(0.0, TAU)
+		for i in range(count):
+			var dist_r: float = rng.range_float(12.0, 26.0) if i < 2 else rng.range_float(22.0, 44.0)
+			var ang: float = ring_ang0 + float(i) * (TAU / float(count)) + rng.range_float(-0.24, 0.24)
+			var bx: float = scx + cos(ang) * dist_r
+			var bz: float = scz + sin(ang) * dist_r
+			# Keep buildings off main highway & secondary tracks
+			for _k in range(6):
+				if road_factor(bx, bz) < 0.08:
+					var ok_sp: bool = true
+					for prev in placed:
+						if prev.distance_to(Vector2(bx, bz)) < 14.5:
+							ok_sp = false
+							break
+					if ok_sp:
+						break
+				ang += 0.42
+				bx = scx + cos(ang) * (dist_r + 5.0)
+				bz = scz + sin(ang) * (dist_r + 5.0)
+			var by: float = sample_height(bx, bz)
+			var yaw: float = atan2(scx - bx, scz - bz) + rng.range_float(-0.22, 0.22)
+			var kind: String = "cottage"
+			var bw: float = rng.range_float(8.2, 10.6)
+			var bd: float = rng.range_float(6.6, 8.2)
+			var bh: float = rng.range_float(3.4, 4.1)
+			if style == "industrial":
+				var ind_kinds: Array[String] = ["warehouse", "warehouse", "shop", "ruin", "shed"]
+				kind = ind_kinds[i % ind_kinds.size()]
+				if kind == "warehouse":
+					bw = rng.range_float(14.0, 18.0); bd = rng.range_float(9.5, 12.0); bh = rng.range_float(5.6, 6.8)
+			elif style == "farm":
+				var frm_kinds: Array[String] = ["barn", "two_storey", "shed", "cottage", "ruin"]
+				kind = frm_kinds[i % frm_kinds.size()]
+				if kind == "barn":
+					bw = 12.6; bd = 9.2; bh = 4.9
+				elif kind == "two_storey":
+					bw = 10.4; bd = 8.4; bh = 6.2
+			elif style == "watch":
+				var wt_kinds: Array[String] = ["watchtower", "cottage", "shed", "ruin"]
+				kind = wt_kinds[i % wt_kinds.size()]
+				if kind == "watchtower":
+					bw = 5.4; bd = 5.4; bh = 11.2
+			elif style == "ruins":
+				var rn_kinds: Array[String] = ["ruin", "two_storey", "cottage", "shop", "ruin", "shed"]
+				kind = rn_kinds[i % rn_kinds.size()]
+				if kind == "two_storey":
+					bw = 10.2; bd = 8.0; bh = 6.2
+			elif style == "town":
+				var tn_kinds: Array[String] = ["shop", "two_storey", "gas_canopy", "cottage", "ruin", "barn", "shed"]
+				kind = tn_kinds[i % tn_kinds.size()]
+				if kind == "two_storey":
+					bw = 10.6; bd = 8.2; bh = 6.2
+				elif kind == "shop":
+					bw = 11.2; bd = 8.0; bh = 4.2
+			else:
+				var vg_kinds: Array[String] = ["two_storey", "cottage", "shop", "shed", "ruin", "barn"]
+				kind = vg_kinds[i % vg_kinds.size()]
+				if kind == "two_storey":
+					bw = 10.2; bd = 8.0; bh = 6.1
+				elif kind == "barn":
+					bw = 11.8; bd = 8.6; bh = 4.6
+			placed.append(Vector2(bx, bz))
+			out.append({
+				"id": "%s_%d" % [str(st_info["id"]), i],
+				"settlement": str(st_info["name"]),
+				"kind": kind,
+				"x": bx, "y": by, "z": bz,
+				"w": bw, "d": bd, "h": bh,
+				"rot_y": yaw,
+				"enterable": (i == 0 and (kind == "cottage" or kind == "barn" or kind == "shed"))
+			})
+		# Add 2-3 utility/fence poles around settlement entry road
+		for pi in range(3):
+			var px: float = scx + (-32.0 + float(pi) * 32.0)
+			var pz: float = scz - 22.0 + rng.range_float(-4.0, 4.0)
+			out.append({"kind": "pole", "x": px, "y": sample_height(px, pz), "z": pz, "w": 0.28, "d": 0.28, "h": 7.6, "rot_y": 0.0})
+		return out
+
+	# Non-settlement sectors: utility poles on highway + scattered rural homesteads/cabins/ruins
+	var hseed: int = SeededRng.hash_sector_seed(WORLD_SEED + 7, sx, sz)
+	if biome == "highway_corridor" and abs(sx) >= 1:
+		for pi in range(5):
+			var px: float = ctr.x - SECTOR_HALF + 26.0 + float(pi) * 51.0
+			var pz: float = road_center_z(px) - 7.8
+			out.append({"kind": "pole", "x": px, "y": sample_height(px, pz), "z": pz, "w": 0.28, "d": 0.28, "h": 7.6, "rot_y": 0.0})
+		for li in range(3):
+			var side: float = -1.0 if ((hseed + li) % 2 == 0) else 1.0
+			var ux: float = ctr.x + (-72.0 + float(li) * 72.0) + rng.range_float(-18.0, 18.0)
+			var uz: float = road_center_z(ux) + side * rng.range_float(18.0, 38.0)
+			var kinds_hw: Array[String] = ["gas_canopy", "barn", "cottage", "shop", "ruin", "two_storey"]
+			var k_hw: String = kinds_hw[abs(hseed + li * 3) % kinds_hw.size()]
+			out.append({"kind": k_hw, "x": ux, "y": sample_height(ux, uz), "z": uz, "w": rng.range_float(8.6, 11.4), "d": rng.range_float(6.6, 8.6), "h": (6.1 if k_hw == "two_storey" else rng.range_float(3.6, 4.8)), "rot_y": rng.range_float(-0.22, 0.22)})
+	elif biome == "rolling_countryside" or biome == "river_valley" or biome == "mixed_woodland":
+		var home_n: int = 2 if (abs(hseed) % 2 == 0) else 1
+		for hi in range(home_n):
+			var hx: float = ctr.x + rng.range_float(-82.0, 82.0)
+			var hz: float = ctr.y + rng.range_float(-82.0, 82.0)
+			if road_factor(hx, hz) <= 0.06 and not (sx == 0 and is_in_river(hx, hz, 9.0)):
+				var kinds_r: Array[String] = ["barn", "cottage", "two_storey", "ruin", "shed"]
+				var kr: String = kinds_r[abs(hseed + hi * 5) % kinds_r.size()]
+				out.append({"kind": kr, "x": hx, "y": sample_height(hx, hz), "z": hz, "w": (11.6 if kr == "barn" else 9.4), "d": 7.8, "h": (6.0 if kr == "two_storey" else 4.2), "rot_y": rng.range_float(0.0, TAU)})
+	elif biome == "mountain_range" and (abs(hseed) % 3 == 0):
+		var mx: float = ctr.x + rng.range_float(-60.0, 60.0)
+		var mz: float = ctr.y + rng.range_float(-60.0, 60.0)
+		out.append({"kind": "watchtower" if (abs(hseed) % 2 == 0) else "shed", "x": mx, "y": sample_height(mx, mz), "z": mz, "w": 5.6, "d": 5.6, "h": (10.5 if (abs(hseed) % 2 == 0) else 3.4), "rot_y": rng.range_float(0.0, TAU)})
+	elif biome == "dense_forest" and (abs(hseed) % 2 == 0):
+		var fx: float = ctr.x + rng.range_float(-72.0, 72.0)
+		var fz: float = ctr.y + rng.range_float(-72.0, 72.0)
+		if road_factor(fx, fz) <= 0.06:
+			out.append({"kind": "cottage" if (abs(hseed) % 4 == 0) else "ruin", "x": fx, "y": sample_height(fx, fz), "z": fz, "w": 8.2, "d": 6.6, "h": 3.5, "rot_y": rng.range_float(0.0, TAU)})
+	return out
+
 static func sector_biome(sx: int, sz: int) -> String:
 	if sx == 0 and sz == 0:
 		return "origin_hub"
+	for st_info in OUTER_SETTLEMENTS:
+		if int(st_info["sx"]) == sx and int(st_info["sz"]) == sz:
+			if str(st_info["style"]) == "industrial":
+				return "industrial"
+			return "settlement"
 	if sz == 0:
 		return "highway_corridor"
 	if sx == 0:
 		return "river_valley"
+	if sx == -3 and sz == -2:
+		return "industrial"
+	var ctr: Vector2 = sector_center(Vector2i(sx, sz))
+	var h_ctr: float = sample_height(ctr.x, ctr.y)
+	if h_ctr >= 44.0 or (sz == -4 and abs(sx) >= 2) or (sz == 3 and abs(sx) >= 3):
+		return "mountain_range"
 	var h: int = SeededRng.hash_sector_seed(WORLD_SEED, sx, sz)
-	var pick: int = h % 4
-	if pick == 0:
+	var pick: int = abs(h) % 5
+	if pick == 0 or pick == 1:
 		return "dense_forest"
-	if pick == 1:
-		return "countryside"
-	if pick == 2:
-		return "woodland"
-	return "highland_scrub"
+	if pick == 2 or pick == 3:
+		return "mixed_woodland"
+	return "rolling_countryside"
 
 static func _cell_coords(x: float, z: float) -> Vector2i:
 	var cx: int = clampi(int((x + HALF_WORLD) / COLLISION_CELL_SIZE), 0, COLLISION_GRID - 1)

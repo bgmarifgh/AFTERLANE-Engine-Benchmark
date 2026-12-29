@@ -35,7 +35,7 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"grass_on": false,
 		"detail_end": 0.0,
 		"detail_on": false,
-		"cam_far": 320.0,
+		"cam_far": 1350.0,
 		"filmic": false,
 		"light_shafts": false,
 		"refl_strength": 0.35
@@ -58,7 +58,7 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"grass_on": true,
 		"detail_end": 26.0,
 		"detail_on": true,
-		"cam_far": 480.0,
+		"cam_far": 1750.0,
 		"filmic": true,
 		"light_shafts": true,
 		"refl_strength": 0.72
@@ -81,7 +81,7 @@ const QUALITY_PRESETS: Array[Dictionary] = [
 		"grass_on": true,
 		"detail_end": 40.0,
 		"detail_on": true,
-		"cam_far": 520.0,
+		"cam_far": 1850.0,
 		"filmic": true,
 		"light_shafts": true,
 		"refl_strength": 1.00
@@ -318,7 +318,7 @@ func _setup_environment_and_sun() -> void:
 	_env.ambient_light_energy = 0.66
 	_env.fog_enabled = true
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	_env.fog_density = 0.0042
+	_env.fog_density = 0.0012
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	_env.adjustment_enabled = true
 	_env.adjustment_contrast = 1.05
@@ -374,7 +374,7 @@ func _setup_environment_and_sun() -> void:
 func _build_terrain() -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = "Terrain"
-	mi.mesh = MeshFactory.build_terrain_mesh(72)
+	mi.mesh = MeshFactory.build_terrain_mesh(80)
 	_terrain_mat = MeshFactory.make_terrain_shader_material()
 	mi.material_override = _terrain_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1346,7 +1346,7 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 		_weather.apply_quality_preset(idx)
 		_env.fog_density = _weather.get_fog_density_for_preset(idx)
 	else:
-		_env.fog_density = 0.0056 if idx == 0 else (0.0046 if idx == 1 else 0.0040)
+		_env.fog_density = 0.0018 if idx == 0 else (0.0012 if idx == 1 else 0.00095)
 	var prop_vis: float = float(p["prop_end"]) + 46.0
 	var bush_vis: float = float(p["bush_end"]) + 46.0
 	var fern_vis: float = float(p["fern_end"]) + 23.0
@@ -1713,7 +1713,7 @@ func _apply_day_night(progress: float) -> void:
 	var wx_amb_mul: float = _weather.ambient_mul if _weather != null else 1.0
 	var wx_desat: float = _weather.sky_desat if _weather != null else 0.0
 	var wx_flash: float = _weather.thunder_flash if _weather != null else 0.0
-	var wx_fog_density: float = _weather.get_fog_density_for_preset(_quality_idx) if _weather != null else (0.0056 if _quality_idx == 0 else (0.0046 if _quality_idx == 1 else 0.0040))
+	var wx_fog_density: float = _weather.get_fog_density_for_preset(_quality_idx) if _weather != null else (0.0018 if _quality_idx == 0 else (0.0012 if _quality_idx == 1 else 0.00095))
 
 	# Grounded post-apocalyptic natural sky gradient (no saturated cyan/neon cartoon tones)
 	var sky_top: Color = Color(0.03, 0.05, 0.09).lerp(Color(0.24, 0.35, 0.49), day_f).lerp(Color(0.26, 0.25, 0.33), twilight_w * 0.55)
@@ -1986,28 +1986,35 @@ func _process(raw_delta: float) -> void:
 			_apply_day_night(_day_progress)
 
 	var t_now: float = float(Time.get_ticks_msec()) * 0.001
+	var map_open: bool = _hud != null and _hud.is_full_map_open()
 
 	if _in_vehicle and _car != null:
 		# Driving input (analog steering wheel + multi-touch pedals + desktop keyboard)
 		var steer_in: float = _hud.drive_steer + (_hud.drive_left - _hud.drive_right)
-		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-			steer_in += 1.0
-		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-			steer_in -= 1.0
-		steer_in = clampf(steer_in, -1.0, 1.0)
-
 		var throttle_in: float = _hud.drive_throttle
-		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-			throttle_in = 1.0
 		var rev_in: float = _hud.drive_reverse
-		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-			rev_in = 1.0
 		var brake_in: float = _hud.drive_brake
-		if Input.is_key_pressed(KEY_SPACE):
-			brake_in = 1.0
 		var handbrake_in: float = _hud.drive_handbrake
-		if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_B):
+		if not map_open:
+			if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+				steer_in += 1.0
+			if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+				steer_in -= 1.0
+			if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+				throttle_in = 1.0
+			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+				rev_in = 1.0
+			if Input.is_key_pressed(KEY_SPACE):
+				brake_in = 1.0
+			if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_B):
+				handbrake_in = 1.0
+		else:
+			steer_in = 0.0
+			throttle_in = 0.0
+			rev_in = 0.0
+			brake_in = 0.45
 			handbrake_in = 1.0
+		steer_in = clampf(steer_in, -1.0, 1.0)
 
 		_car.step_physics(delta, throttle_in, brake_in, rev_in, steer_in, handbrake_in)
 		_player.global_transform = _car.get_driver_seat_world_transform()
@@ -2047,15 +2054,16 @@ func _process(raw_delta: float) -> void:
 			_car.step_physics(delta, 0.0, 0.0, 0.0, 0.0)
 
 		# Movement input
-		var move: Vector2 = _hud.move_vector
-		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-			move.y -= 1.0
-		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-			move.y += 1.0
-		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-			move.x -= 1.0
-		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-			move.x += 1.0
+		var move: Vector2 = Vector2.ZERO if map_open else _hud.move_vector
+		if not map_open:
+			if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+				move.y -= 1.0
+			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+				move.y += 1.0
+			if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+				move.x -= 1.0
+			if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+				move.x += 1.0
 		if move.length() > 1.0:
 			move = move.normalized()
 
@@ -2063,7 +2071,7 @@ func _process(raw_delta: float) -> void:
 		var is_moving: bool = move_mag > 0.045
 		if is_moving:
 			_intro_active = false
-		var want_sprint: bool = _hud.sprint_active or Input.is_key_pressed(KEY_SHIFT)
+		var want_sprint: bool = (not map_open) and (_hud.sprint_active or Input.is_key_pressed(KEY_SHIFT))
 		var can_sprint: bool = _survival.update(delta, is_moving, want_sprint, Vector2(_player.position.x, _player.position.z))
 		var speed: float = SPRINT_SPEED if can_sprint else lerpf(1.25, JOG_SPEED, move_mag)
 		var prev_x: float = _player.position.x

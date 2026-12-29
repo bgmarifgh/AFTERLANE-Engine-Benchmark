@@ -509,8 +509,8 @@ func _update_audio(zone: String, dt: float) -> void:
 		_aud_town_ind.volume_db = _lin_to_db_safe(g_ti)
 
 func get_fog_density_for_preset(quality_idx: int) -> float:
-	var base: float = 0.0056 if quality_idx == 0 else (0.0046 if quality_idx == 1 else 0.0040)
-	var extra_max: float = 0.022 if quality_idx == 0 else (0.024 if quality_idx == 1 else 0.025)
+	var base: float = 0.0018 if quality_idx == 0 else (0.0012 if quality_idx == 1 else 0.00095)
+	var extra_max: float = 0.019 if quality_idx == 0 else (0.022 if quality_idx == 1 else 0.024)
 	return base + fog_amount * extra_max
 
 func get_stats() -> Dictionary:

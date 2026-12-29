@@ -73,11 +73,11 @@ void fragment() {
 	// Base meadow grass takes remaining weight
 	float w_grass = clamp(1.0 - max(w_road, max(w_dirt, max(w_forest, w_rock))), 0.0, 1.0);
 
-	vec3 c_grass = texture(grass_tex, uv_ground).rgb * mix(vec3(0.86, 0.88, 0.78), vec3(1.00, 0.96, 0.86), macro_a);
-	vec3 c_forest = texture(forest_tex, uv_ground * 1.15).rgb;
+	vec3 c_grass = texture(grass_tex, uv_ground).rgb * mix(vec3(0.76, 0.86, 0.68), vec3(0.96, 0.96, 0.82), macro_a);
+	vec3 c_forest = texture(forest_tex, uv_ground * 1.15).rgb * vec3(0.84, 0.92, 0.78);
 	vec3 c_dirt = texture(dirt_tex, uv_ground * 1.25).rgb;
 	vec3 c_gravel_agg = texture(road_tex, uv_road).rgb;
-	vec3 c_rock = texture(rock_tex, uv_rock).rgb;
+	vec3 c_rock = texture(rock_tex, uv_rock).rgb * mix(vec3(0.88, 0.86, 0.82), vec3(1.04, 1.02, 0.98), smoothstep(32.0, 74.0, v_world_pos.y));
 
 	// Believable abandoned rural dirt-and-gravel road (no painted highway stripes)
 	float curve = sin(wp.x * 0.022) * 3.5 * clamp((abs(wp.x) - 16.0) / 35.0, 0.0, 1.0);
@@ -103,10 +103,15 @@ void fragment() {
 
 	vec3 col = c_grass * w_grass;
 	col = mix(col, c_forest, w_forest);
+	// Low riverbank mud/gravel transition where terrain dips near WATER_LEVEL (-0.35 m)
+	float bank_mud = 1.0 - smoothstep(-0.30, 0.55, v_world_pos.y);
+	col = mix(col, c_dirt * 0.74, bank_mud * 0.68 * (1.0 - w_road * 0.85));
 	col = mix(col, c_rock, w_rock);
 	col = mix(col, c_dirt, w_dirt * (1.0 - w_road * 0.85));
 	col = mix(col, c_road, smoothstep(0.05, 0.86, w_road));
 
+	// Subtle high-ridge mineral lightening so distant mountain crests read clearly
+	col = mix(col, col * vec3(1.06, 1.05, 1.03), smoothstep(48.0, 96.0, v_world_pos.y) * 0.45);
 	// Apply subtle large-scale variation so the 256 m clearing & ridges never look tiled
 	col *= mix(macro_tone, 1.0, w_road * 0.35);
 
