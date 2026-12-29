@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://afterlane_dev_car_lab_preview"]
+
+[ext_resource type="Script" path="res://scripts/development/car_lab/car_preview.gd" id="1_car_preview"]
+
+[node name="CarPreview" type="Node3D"]
+script = ExtResource("1_car_preview")
