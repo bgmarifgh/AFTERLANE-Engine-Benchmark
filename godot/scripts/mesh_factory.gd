@@ -551,9 +551,13 @@ static func build_tree_mesh(variant: int, lod: int, bark_mat: Material, leaf_mat
 	if variant == 0:
 		# Mature European spruce / fir with root flares & drooping bough whorls
 		if lod == 0:
-			_add_root_flares(st_b, 4, 0.28, 0.62, 0.56)
-		_add_bark_segment(st_b, Vector3(0.0, -0.35, 0.0), Vector3(0.08, 3.2, -0.05), 0.30, 0.19, sides, 0.0, 2.2)
-		_add_bark_segment(st_b, Vector3(0.08, 3.2, -0.05), Vector3(0.02, 7.6, 0.03), 0.19, 0.05, sides, 2.2, 5.2)
+			_add_root_flares(st_b, 5, 0.30, 0.68, 0.64)
+			var sp_pts: Array[Vector3] = [Vector3(0.0, -0.35, 0.0), Vector3(0.04, 1.4, -0.02), Vector3(0.09, 3.2, -0.06), Vector3(0.05, 5.1, -0.01), Vector3(0.02, 7.6, 0.03)]
+			var sp_rads: Array[float] = [0.34, 0.25, 0.19, 0.12, 0.045]
+			MicroGeometrySystem.add_tapered_tube(st_b, sp_pts, sp_rads, 9, 0.72, 0.14, 5, 0.9, Color(0.76, 0.84, 0.66), Color.WHITE, 1.2)
+		else:
+			_add_bark_segment(st_b, Vector3(0.0, -0.35, 0.0), Vector3(0.08, 3.2, -0.05), 0.30, 0.19, sides, 0.0, 2.2)
+			_add_bark_segment(st_b, Vector3(0.08, 3.2, -0.05), Vector3(0.02, 7.6, 0.03), 0.19, 0.05, sides, 2.2, 5.2)
 		if lod == 0:
 			_add_conifer_tier_disc(st_l, 2.55, 2.55, 0.62, 5, 0.0, Color(0.76, 0.80, 0.74), Color(0.95, 0.96, 0.92))
 			_add_conifer_tier_disc(st_l, 4.05, 2.05, 0.50, 5, 0.62, Color(0.80, 0.84, 0.78), Color(1.0, 1.0, 0.96))

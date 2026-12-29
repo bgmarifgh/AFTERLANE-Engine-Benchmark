@@ -482,6 +482,50 @@ func _build_chunked_environment() -> void:
 	_shared_tree_lod1_meshes = tree_lod1_meshes
 	_shared_tree_lod2_meshes = tree_lod2_meshes
 
+	# Spawn multi-layer extreme-detail procedural hero trees around the roadside clearing
+	# (roots, fluted bark, knots, bracket fungi, 3-order branches, thousands of instanced leaf blades!).
+	# Kept strictly to the hero clearing (NOT every sector) per mobile ES 3.0 tier discipline.
+	var hero_tree_root := Node3D.new()
+	hero_tree_root.name = "HeroExtremeTrees"
+	add_child(hero_tree_root)
+	var hero_specs := [
+		{"sp": 2, "x":  8.6, "z":  5.2, "seed": 4102, "yaw": 0.4},  # Broadleaf oak beside parked Charger
+		{"sp": 0, "x": -9.2, "z":  6.8, "seed": 4118, "yaw": 1.3},  # Mature spruce left of shelter
+		{"sp": 1, "x": 12.8, "z": -1.6, "seed": 4135, "yaw": 2.4},  # Scots pine across shoulder
+		{"sp": 2, "x": -11.4, "z": -3.2, "seed": 4151, "yaw": 3.8}, # Second varied oak / golden hue
+		{"sp": 5, "x":  6.2, "z": -6.8, "seed": 4177, "yaw": 0.9}   # Dead standing snag w/ shelf fungi
+	]
+	var hero_leaf_mats := {
+		0: ExtremeTreeBuilder._make_instanced_leaf_material(0),
+		1: ExtremeTreeBuilder._make_instanced_leaf_material(1),
+		2: ExtremeTreeBuilder._make_instanced_leaf_material(2)
+	}
+	var hero_fungi_mat := ExtremeTreeBuilder._make_fungi_material()
+	var total_hero_leaves: int = 0
+	var total_hero_tris: int = 0
+	for hs in hero_specs:
+		var sp_id: int = int(hs["sp"])
+		var hbm: Material = dead_bark_mat if sp_id == 5 else bark_mat
+		var hlm: Material = hero_leaf_mats.get(sp_id, null)
+		var info: Dictionary = ExtremeTreeBuilder.build_hero_tree_assembly(
+			sp_id, int(hs["seed"]), MicroGeometrySystem.DetailTier.TIER_HIGH, hbm, hlm, hero_fungi_mat
+		)
+		var tn: Node3D = info["node"] as Node3D
+		var hx: float = float(hs["x"])
+		var hz: float = float(hs["z"])
+		tn.position = Vector3(hx, WorldLayout.sample_height(hx, hz) - 0.04, hz)
+		tn.rotation.y = float(hs["yaw"])
+		hero_tree_root.add_child(tn)
+		var st_d: Dictionary = info["stats"]
+		total_hero_leaves += int(st_d.get("leaf_instances", 0))
+		total_hero_tris += int(st_d.get("effective_tris", 0))
+	MicroGeometrySystem.register_asset_stats("hero_extreme_trees", {
+		"count": hero_specs.size(),
+		"total_leaf_instances": total_hero_leaves,
+		"total_effective_tris": total_hero_tris,
+		"tier": "HIGH"
+	})
+
 	# Real CC0 photogrammetry boulder for instanced rock chunks (fallback if missing)
 	var rock0_info := _extract_glb_mesh_and_mat("boulder_01")
 	var rock1_info := _extract_glb_mesh_and_mat("boulder_01_lod1")
@@ -1568,6 +1612,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_camera_mode()
 		elif k.keycode == KEY_L and _in_vehicle:
 			_toggle_headlights()
+		elif k.keycode == KEY_H and _car != null:
+			var is_op: bool = _car.toggle_hood()
+			_hud.show_toast("Hood opened — 426 Hemi V8 engine bay (H)" if is_op else "Hood closed (H)", 2.2)
 		elif k.keycode == KEY_R and _in_vehicle:
 			_recover_vehicle()
 		elif k.keycode == KEY_P:

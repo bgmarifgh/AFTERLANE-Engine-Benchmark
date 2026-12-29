@@ -58,6 +58,11 @@ var _handbrake_smooth: float = 0.0
 var _engine_vib_t: float = 0.0
 
 var _chassis_pivot: Node3D
+var _hood_pivot: Node3D
+var hood_open: bool = false
+var _hood_tween: Tween
+var _detail_tris: int = 0
+var _detail_meshes: int = 0
 var _steering_wheel: Node3D
 var _wheel_pivots: Array[Node3D] = [] # FL, FR, RL, RR
 var _wheel_spin_nodes: Array[Node3D] = []
@@ -211,11 +216,41 @@ func _build_visual_car() -> void:
 	_ind_right_mat = _make_emissive_mat(Color(0.70, 0.40, 0.08), Color(1.0, 0.62, 0.08), 0.0)
 	_gauge_mat = _make_emissive_mat(Color(0.10, 0.14, 0.12), Color(0.96, 0.58, 0.22), 0.55)
 
-	# 1. Sculpted Fastback Muscle Car Outer Shell + Twin Racing Stripes + Wheel Wells + Glass
+	# 1. Sculpted Fastback Muscle Car Outer Shell + Hinged Hood + Wheel Wells + Glass
 	_add_mesh(_chassis_pivot, MuscleCarMesh.build_body_shell(), Vector3.ZERO, _body_mat, true)
+	# Separate hinged power-dome hood (press [H] to inspect the full 426 Hemi V8 engine bay!)
+	_hood_pivot = Node3D.new()
+	_hood_pivot.name = "HoodPivot"
+	_hood_pivot.position = Vector3(0.0, 0.895, -0.88)
+	_add_mesh(_hood_pivot, MuscleCarMesh.build_hood_panel(), Vector3.ZERO, _body_mat, true)
+	_add_mesh(_hood_pivot, MuscleCarMesh.build_hood_stripes(), Vector3.ZERO, _stripe_mat, false)
+	_chassis_pivot.add_child(_hood_pivot)
 	_add_mesh(_chassis_pivot, MuscleCarMesh.build_racing_stripes(), Vector3.ZERO, _stripe_mat, false)
 	_add_mesh(_chassis_pivot, MuscleCarMesh.build_wheel_arches_and_wells(), Vector3.ZERO, well_mat, false)
 	_add_mesh(_chassis_pivot, MuscleCarMesh.build_glass_mesh(), Vector3.ZERO, _glass_mat, false)
+
+	# Extreme micro-geometry assemblies (batched into minimal draw calls with distance culling!)
+	var hemi_orange_mat := _make_car_mat(Color(0.84, 0.30, 0.08), 0.42, 0.26, false, true)
+	var eng_metal_mat := _make_car_mat(Color(0.54, 0.56, 0.60), 0.36, 0.82, false, true)
+	var eng_rubber_mat := _make_car_mat(Color(0.09, 0.09, 0.10), 0.90, 0.05, false, true)
+	var eng_red_mat := _make_car_mat(Color(0.86, 0.14, 0.10), 0.38, 0.18, false, true)
+	var trim_vcol_mat := _make_car_mat(Color.WHITE, 0.72, 0.22, false, true)
+	var chrome_vcol_mat := _make_car_mat(Color(0.90, 0.92, 0.94), 0.12, 0.96, false, true)
+
+	var eng_info: Dictionary = CarDetailBuilder.build_engine_bay_assembly(chrome_vcol_mat, eng_metal_mat, hemi_orange_mat, eng_rubber_mat, eng_red_mat)
+	_chassis_pivot.add_child(eng_info["node"] as Node3D)
+	_detail_tris += int(eng_info["tris"])
+	_detail_meshes += int(eng_info["meshes"])
+
+	var ext_info: Dictionary = CarDetailBuilder.build_exterior_micro_trim(chrome_vcol_mat, trim_vcol_mat, eng_red_mat)
+	_chassis_pivot.add_child(ext_info["node"] as Node3D)
+	_detail_tris += int(ext_info["tris"])
+	_detail_meshes += int(ext_info["meshes"])
+
+	var int_info: Dictionary = CarDetailBuilder.build_interior_micro_detail(chrome_vcol_mat, trim_vcol_mat, eng_red_mat)
+	_chassis_pivot.add_child(int_info["node"] as Node3D)
+	_detail_tris += int(int_info["tris"])
+	_detail_meshes += int(int_info["meshes"])
 
 	# Underbody structural floorpan, exhaust tunnels & rear live-axle / differential silhouette
 	_add_box(_chassis_pivot, Vector3(0.0, 0.28, 0.02), Vector3(1.56, 0.08, 4.10), well_mat, false)
@@ -433,6 +468,21 @@ func _build_visual_car() -> void:
 			var sp_a: float = float(sp_i) * TAU / 5.0
 			var spoke := _add_box(spin_node, Vector3(hub_x - s * 0.015, cos(sp_a) * 0.105, sin(sp_a) * 0.105), Vector3(0.042, 0.044, 0.175), _chrome_mat, false)
 			spoke.rotation.x = -sp_a + PI * 0.5
+		# 5 hex chrome lug nuts + brass tire valve stem
+		var fast_mesh := CarDetailBuilder.build_wheel_fasteners_mesh(ww, s)
+		var fast_mi := _add_mesh(spin_node, fast_mesh, Vector3.ZERO, _chrome_mat, false)
+		fast_mi.visibility_range_end = 26.0
+		_detail_tris += int(MicroGeometrySystem.measure_mesh(fast_mesh)["tris"])
+		_detail_meshes += 1
+
+	MicroGeometrySystem.register_asset_stats("muscle_car", {
+		"detail_subassembly_tris": _detail_tris,
+		"detail_subassembly_meshes": _detail_meshes,
+		"total_mesh_nodes": _mesh_count + _detail_meshes,
+		"engine_bay": true,
+		"hood_openable": true,
+		"tire_3d_tread": true
+	})
 
 func _build_effects() -> void:
 	var dust_mat := StandardMaterial3D.new()
@@ -522,8 +572,20 @@ func _setup_audio() -> void:
 		_tire_audio.volume_db = -27.0
 		add_child(_tire_audio)
 
+func toggle_hood() -> bool:
+	hood_open = not hood_open
+	if _hood_pivot != null:
+		if _hood_tween != null:
+			_hood_tween.kill()
+		_hood_tween = create_tween()
+		var target_rx: float = deg_to_rad(56.0) if hood_open else 0.0
+		_hood_tween.tween_property(_hood_pivot, "rotation:x", target_rx, 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	return hood_open
+
 func set_occupied(occupied: bool) -> void:
 	is_occupied = occupied
+	if occupied and hood_open:
+		toggle_hood()
 	if not occupied:
 		_throttle_smooth = 0.0
 		_brake_smooth = 0.0

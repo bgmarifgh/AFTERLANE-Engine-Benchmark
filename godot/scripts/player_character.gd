@@ -23,6 +23,9 @@ var _skeleton: Skeleton3D
 var _anim_player: AnimationPlayer
 var _body_meshes: Array[MeshInstance3D] = []
 var _body_materials: Array[StandardMaterial3D] = []
+var _gear_meshes: Array[MeshInstance3D] = []
+var _gear_tris: int = 0
+var _fp_tris: int = 0
 
 var _fp_arms_root: Node3D
 var _fp_arm_left: Node3D
@@ -95,6 +98,22 @@ func _load_survivor_model() -> void:
 			_idle_ctrl.attach_gaze_modifier(_skeleton)
 		_idle_ctrl.reset_to_rest(true)
 		_transition_to(AnimState.IDLE, 0.0, 1.0)
+	if _skeleton != null:
+		var gear_info: Dictionary = CharacterDetailBuilder.attach_survival_gear(_skeleton)
+		var g_nodes: Array = gear_info.get("nodes", [])
+		for gn in g_nodes:
+			if gn is MeshInstance3D:
+				_gear_meshes.append(gn as MeshInstance3D)
+		_gear_tris = int(gear_info.get("tris", 0))
+	MicroGeometrySystem.register_asset_stats("player_character", {
+		"base_glb_tris": _mesh_tris,
+		"base_glb_verts": _mesh_verts,
+		"bones": _bone_count,
+		"attached_gear_tris": _gear_tris,
+		"attached_gear_meshes": _gear_meshes.size(),
+		"fp_arms_tris": _fp_tris,
+		"note": "survivor.glb base mesh has 24 body bones (sculpted fingers, no separate phalanx bones); FP hands have 5 multi-phalanx fingers each"
+	})
 	_ready_ok = true
 
 func _collect_nodes(node: Node) -> void:
@@ -342,10 +361,30 @@ func _build_first_person_arms() -> void:
 	skin_mat.roughness = 0.72
 	skin_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
 
-	_fp_arm_left = _make_fp_arm(-1.0, sleeve_mat, cuff_mat, skin_mat)
-	_fp_arm_right = _make_fp_arm(1.0, sleeve_mat, cuff_mat, skin_mat)
+	var gear_mat := StandardMaterial3D.new()
+	gear_mat.albedo_color = Color(0.14, 0.14, 0.15)
+	gear_mat.roughness = 0.76
+	gear_mat.metallic = 0.18
+	gear_mat.vertex_color_use_as_albedo = true
+
+	var metal_mat := StandardMaterial3D.new()
+	metal_mat.albedo_color = Color(0.82, 0.80, 0.78)
+	metal_mat.roughness = 0.28
+	metal_mat.metallic = 0.65
+	metal_mat.vertex_color_use_as_albedo = true
+
+	sleeve_mat.vertex_color_use_as_albedo = true
+	cuff_mat.vertex_color_use_as_albedo = true
+	skin_mat.vertex_color_use_as_albedo = true
+
+	var l_info: Dictionary = CharacterDetailBuilder.build_articulated_fp_arm(-1.0, sleeve_mat, cuff_mat, skin_mat, gear_mat, metal_mat)
+	var r_info: Dictionary = CharacterDetailBuilder.build_articulated_fp_arm(1.0, sleeve_mat, cuff_mat, skin_mat, gear_mat, metal_mat)
+	_fp_arm_left = l_info["node"] as Node3D
+	_fp_arm_right = r_info["node"] as Node3D
+	_fp_tris = int(l_info["tris"]) + int(r_info["tris"])
 	_fp_arms_root.add_child(_fp_arm_left)
 	_fp_arms_root.add_child(_fp_arm_right)
+	MicroGeometrySystem.register_asset_stats("player_fp_hands", {"tris": _fp_tris, "fingers_per_hand": 5, "watch": true})
 
 func _make_fp_arm(side: float, sleeve_mat: StandardMaterial3D, cuff_mat: StandardMaterial3D, skin_mat: StandardMaterial3D) -> Node3D:
 	var arm := Node3D.new()
@@ -417,6 +456,8 @@ func set_first_person(enabled: bool) -> void:
 	)
 	for mi in _body_meshes:
 		mi.cast_shadow = mode
+	for gm in _gear_meshes:
+		gm.cast_shadow = mode
 	if _fp_arms_root != null:
 		_fp_arms_root.visible = enabled and not _is_seated_driving
 
@@ -464,6 +505,8 @@ func _apply_seated_pose(steer_input: float) -> void:
 func set_cabin_hidden(hidden: bool) -> void:
 	for mi in _body_meshes:
 		mi.visible = not hidden
+	for gm in _gear_meshes:
+		gm.visible = not hidden
 
 func notify_landed() -> void:
 	_land_timer = 0.28
@@ -484,7 +527,10 @@ func current_state_name() -> String:
 
 func get_stats() -> Dictionary:
 	return {
-		"tris": _mesh_tris,
+		"tris": _mesh_tris + _gear_tris,
+		"base_glb_tris": _mesh_tris,
+		"gear_tris": _gear_tris,
+		"fp_tris": _fp_tris,
 		"verts": _mesh_verts,
 		"bones": _bone_count,
 		"cull": "CULL_BACK",

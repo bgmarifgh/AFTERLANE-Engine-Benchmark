@@ -87,10 +87,11 @@ static func build_body_shell() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var base := Color.WHITE
 
-	# Longitudinal stations from front nose (-2.30) to rear tail (+2.30)
+	# High-density longitudinal stations from front nose (-2.30) to rear tail (+2.30)
 	var zs: Array[float] = [
-		-2.30, -2.14, -1.90, -1.68, -1.44, -1.20, -0.96, -0.68,
-		-0.30,  0.12,  0.56,  0.94,  1.20,  1.44,  1.68,  1.94,  2.16,  2.30
+		-2.30, -2.20, -2.08, -1.94, -1.78, -1.62, -1.44, -1.26, -1.08, -0.90,
+		-0.72, -0.50, -0.26, -0.02,  0.22,  0.48,  0.72,  0.94,  1.12,  1.28,
+		 1.44,  1.60,  1.76,  1.92,  2.06,  2.18,  2.30
 	]
 
 	var left_rings: Array = []
@@ -167,25 +168,12 @@ static func build_body_shell() -> ArrayMesh:
 			var d: Vector3 = r0[j + 1]
 			_add_quad(st, a, b, c, d, _dust_color(base, a.y, absf(a.z)), _dust_color(base, b.y, absf(b.z)), _dust_color(base, c.y, absf(c.z)), _dust_color(base, d.y, absf(d.z)))
 
-	# Long sculpted hood (-2.26 to -0.88) with raised central power-dome
-	var hood_zs: Array[float] = [-2.26, -2.06, -1.78, -1.48, -1.16, -0.88]
-	for z in hood_zs:
-		var zf: float = z
-		var t_front: float = clampf((-0.88 - zf) / 1.38, 0.0, 1.0)
-		var base_y: float = lerpf(0.895, 0.79, pow(t_front, 1.25))
-		var hw: float = lerpf(0.82, 0.77, clampf((-1.78 - zf) / 0.50, 0.0, 1.0))
-		var dome: float = lerpf(0.068, 0.025, clampf((zf + 1.15) / 0.30, 0.0, 1.0)) * (1.0 - clampf((-2.02 - zf) / 0.24, 0.0, 1.0))
-		var row: Array = [
-			Vector3(-hw, base_y, zf),
-			Vector3(-0.42, base_y + 0.018, zf),
-			Vector3(-0.30, base_y + 0.018 + dome, zf),
-			Vector3( 0.0,  base_y + 0.026 + dome, zf),
-			Vector3( 0.30, base_y + 0.018 + dome, zf),
-			Vector3( 0.42, base_y + 0.018, zf),
-			Vector3( hw, base_y, zf)
-		]
-		hood_rings.append(row)
-	_add_grid_strip(st, hood_rings, base, false, false)
+	# Hood deck is now built separately via build_hood_panel() so it hinges open cleanly to reveal the V8 engine bay!
+	# Add subtle recessed engine-bay drip ledges along inner fender tops.
+	for sx in [-1.0, 1.0]:
+		var ledge_r0: Array = [Vector3(sx * 0.80, 0.87, -0.88), Vector3(sx * 0.72, 0.85, -0.88)]
+		var ledge_r1: Array = [Vector3(sx * 0.76, 0.78, -2.20), Vector3(sx * 0.68, 0.76, -2.20)]
+		_add_grid_strip(st, [ledge_r0, ledge_r1] if sx > 0.0 else [ledge_r1, ledge_r0], Color(0.14, 0.14, 0.15), false, false)
 
 	# Upper cowl panel between hood and windshield
 	var cowl_r0: Array = [Vector3(-0.80, 0.90, -0.88), Vector3(0.0, 0.92, -0.88), Vector3(0.80, 0.90, -0.88)]
@@ -298,22 +286,12 @@ static func build_body_shell() -> ArrayMesh:
 	return _finish_st(st, true)
 
 static func build_racing_stripes() -> ArrayMesh:
-	## Iconic twin subtle silver-slate racing stripes hugging hood power-dome, roof & rear deck.
+	## Iconic twin subtle silver-slate racing stripes hugging roof & rear deck (hood stripes live in build_hood_stripes()).
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c := Color(0.76, 0.78, 0.80)
 	for sx_c in [-0.145, 0.145]:
 		var hw: float = 0.088
-		var hood_zs: Array[float] = [-2.25, -2.04, -1.78, -1.48, -1.16, -0.89]
-		var hr: Array = []
-		for z in hood_zs:
-			var t_f: float = clampf((-0.88 - z) / 1.38, 0.0, 1.0)
-			var by: float = lerpf(0.895, 0.79, pow(t_f, 1.25))
-			var dome: float = lerpf(0.068, 0.025, clampf((z + 1.15) / 0.30, 0.0, 1.0)) * (1.0 - clampf((-2.02 - z) / 0.24, 0.0, 1.0))
-			var y: float = by + 0.028 + dome + 0.005
-			hr.append([Vector3(sx_c - hw, y, z), Vector3(sx_c + hw, y, z)])
-		_add_grid_strip(st, hr, c, false, false)
-
 		var roof_zs: Array[float] = [-0.25, 0.02, 0.34, 0.66, 0.95]
 		var rr: Array = []
 		for z in roof_zs:
@@ -329,6 +307,24 @@ static func build_racing_stripes() -> ArrayMesh:
 			var y: float = lerpf(0.905, 0.825, t_b) + 0.029
 			tr.append([Vector3(sx_c - hw, y, z), Vector3(sx_c + hw, y, z)])
 		_add_grid_strip(st, tr, c, false, false)
+	return _finish_st(st, true)
+
+static func build_hood_stripes() -> ArrayMesh:
+	## Twin racing stripes in local HoodPivot space (origin at rear hinge (0.0, 0.895, -0.88)) so they lift cleanly with the hood.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c := Color(0.76, 0.78, 0.80)
+	var hood_zs: Array[float] = [-2.25, -2.04, -1.78, -1.48, -1.16, -0.89]
+	for sx_c in [-0.145, 0.145]:
+		var hw: float = 0.088
+		var hr: Array = []
+		for z in hood_zs:
+			var t_f: float = clampf((-0.88 - z) / 1.38, 0.0, 1.0)
+			var by: float = lerpf(0.895, 0.79, pow(t_f, 1.25))
+			var dome: float = lerpf(0.068, 0.025, clampf((z + 1.15) / 0.30, 0.0, 1.0)) * (1.0 - clampf((-2.02 - z) / 0.24, 0.0, 1.0))
+			var y_local: float = (by + 0.028 + dome + 0.005) - 0.895
+			hr.append([Vector3(sx_c - hw, y_local, z + 0.88), Vector3(sx_c + hw, y_local, z + 0.88)])
+		_add_grid_strip(st, hr, c, false, false)
 	return _finish_st(st, true)
 
 static func build_wheel_arches_and_wells() -> ArrayMesh:
@@ -402,8 +398,41 @@ static func build_glass_mesh() -> ArrayMesh:
 		_add_quad(st, g0, g1, g2, g3, gc, gc, gc, gc, true)
 	return _finish_st(st, true)
 
+static func build_hood_panel() -> ArrayMesh:
+	## Separate sculpted power-dome hood panel anchored around rear hinge (0, 0.895, -0.88)
+	## so it can open smoothly to reveal the complete 426 Hemi V8 engine bay!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var base := Color.WHITE
+	var hood_zs: Array[float] = [-2.26, -2.08, -1.86, -1.62, -1.36, -1.12, -0.88]
+	var hood_rings: Array = []
+	for z in hood_zs:
+		var zf: float = z
+		var t_front: float = clampf((-0.88 - zf) / 1.38, 0.0, 1.0)
+		var base_y: float = lerpf(0.895, 0.79, pow(t_front, 1.25)) - 0.895
+		var hw: float = lerpf(0.815, 0.765, clampf((-1.78 - zf) / 0.50, 0.0, 1.0))
+		var dome: float = lerpf(0.068, 0.025, clampf((zf + 1.15) / 0.30, 0.0, 1.0)) * (1.0 - clampf((-2.02 - zf) / 0.24, 0.0, 1.0))
+		var row: Array = [
+			Vector3(-hw, base_y, zf + 0.88),
+			Vector3(-0.42, base_y + 0.018, zf + 0.88),
+			Vector3(-0.30, base_y + 0.018 + dome, zf + 0.88),
+			Vector3( 0.0,  base_y + 0.026 + dome, zf + 0.88),
+			Vector3( 0.30, base_y + 0.018 + dome, zf + 0.88),
+			Vector3( 0.42, base_y + 0.018, zf + 0.88),
+			Vector3( hw, base_y, zf + 0.88)
+		]
+		hood_rings.append(row)
+	_add_grid_strip(st, hood_rings, base, false, false)
+	# Under-hood matte structural cross-bracing ribs visible when hood is lifted
+	var rib_c := Color(0.14, 0.14, 0.16)
+	var xf := Transform3D.IDENTITY
+	MicroGeometrySystem.add_box_mesh(st, xf, Vector3(0.0, -0.045, -0.25), Vector3(1.38, 0.022, 0.09), rib_c)
+	MicroGeometrySystem.add_box_mesh(st, xf, Vector3(0.0, -0.085, -0.78), Vector3(1.36, 0.022, 0.09), rib_c)
+	MicroGeometrySystem.add_box_mesh(st, xf, Vector3(0.0, -0.105, -1.24), Vector3(1.28, 0.022, 0.09), rib_c)
+	return _finish_st(st, true)
+
 static func build_tire_mesh(radius: float, width: float) -> ArrayMesh:
-	## Sculpted rounded-shoulder radial tire profile (replaces flat sharp-edged CylinderMesh).
+	## Sculpted rounded-shoulder radial tire profile WITH real 3D raised circumferential tread lugs!
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var hw: float = width * 0.5
@@ -411,15 +440,15 @@ static func build_tire_mesh(radius: float, width: float) -> ArrayMesh:
 	var prof: Array = [
 		Vector2(-hw * 0.86, rim_r),
 		Vector2(-hw * 1.02, radius * 0.78),
-		Vector2(-hw * 0.98, radius * 0.94),
-		Vector2(-hw * 0.84, radius),
-		Vector2( 0.0,       radius * 1.005),
-		Vector2( hw * 0.84, radius),
-		Vector2( hw * 0.98, radius * 0.94),
+		Vector2(-hw * 0.99, radius * 0.94),
+		Vector2(-hw * 0.85, radius),
+		Vector2( 0.0,       radius * 1.006),
+		Vector2( hw * 0.85, radius),
+		Vector2( hw * 0.99, radius * 0.94),
 		Vector2( hw * 1.02, radius * 0.78),
 		Vector2( hw * 0.86, rim_r)
 	]
-	var segs: int = 20
+	var segs: int = 28
 	var rings: Array = []
 	for i in range(segs + 1):
 		var a: float = TAU * float(i) / float(segs)
@@ -430,6 +459,20 @@ static func build_tire_mesh(radius: float, width: float) -> ArrayMesh:
 			row.append(Vector3((pt as Vector2).x, cy * (pt as Vector2).y, sz * (pt as Vector2).y))
 		rings.append(row)
 	_add_grid_strip(st, rings, Color.WHITE, false, false)
+
+	# Physical raised rubber tread blocks (28 staggered shoulder/center lug pairs around full circumference!)
+	var lug_col := Color(0.84, 0.84, 0.86)
+	var lug_depth: float = 0.011
+	for i in range(28):
+		var a: float = TAU * float(i) / 28.0
+		var r_c: float = radius + lug_depth * 0.35
+		var bx: float = 0.0
+		var by: float = cos(a) * r_c
+		var bz: float = sin(a) * r_c
+		var basis := Basis(Vector3.RIGHT, a)
+		var shift_x: float = hw * 0.42 if (i % 2 == 0) else -hw * 0.42
+		MicroGeometrySystem.add_box_mesh(st, Transform3D(basis, Vector3(shift_x, by, bz)), Vector3.ZERO, Vector3(hw * 0.62, lug_depth, 0.036), lug_col)
+		MicroGeometrySystem.add_box_mesh(st, Transform3D(basis, Vector3(bx, by, bz)), Vector3.ZERO, Vector3(hw * 0.32, lug_depth * 0.92, 0.030), lug_col)
 	return _finish_st(st, true)
 
 static func build_deep_dish_rim(radius: float, width: float, side_sign: float) -> ArrayMesh:
