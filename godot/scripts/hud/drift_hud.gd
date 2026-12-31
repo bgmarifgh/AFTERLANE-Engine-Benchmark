@@ -100,7 +100,7 @@ func apply_layout(vp: Vector2, safe_r: float, safe_t: float, left_hand: bool, sa
 	if _panel == null:
 		return
 	var x: float = safe_l + 6.0 if left_hand else (vp.x - safe_r - 234.0)
-	_panel.position = Vector2(x, safe_t + 168.0)
+	_panel.position = Vector2(x, safe_t + 176.0)
 
 func update_from_manager(rm: RaceManager, free_roam_toggle_on: bool) -> void:
 	if rm == null:

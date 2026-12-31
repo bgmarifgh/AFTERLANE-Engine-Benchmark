@@ -36,6 +36,7 @@ var _cam_look_yaw: float = 0.0
 var _cam_look_pitch: float = 0.0
 var _cam_drag_idle_t: float = 0.0
 var _cam_pos_smooth: Vector3 = Vector3.ZERO
+var _cam_look_smooth: Vector3 = Vector3.ZERO
 var _cam_initialized: bool = false
 
 var _quality_idx: int = 1
@@ -107,17 +108,17 @@ func _setup_environment_and_sun() -> void:
 	_env.background_mode = Environment.BG_SKY
 	_env.sky = sky
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.ambient_light_color = Color(0.58, 0.68, 0.78)
-	_env.ambient_light_energy = 0.72
+	_env.ambient_light_color = Color(0.60, 0.72, 0.82)
+	_env.ambient_light_energy = 0.78
 	_env.fog_enabled = true
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	_env.fog_density = 0.00085
-	_env.fog_light_color = Color(0.74, 0.84, 0.92)
+	_env.fog_density = 0.00072
+	_env.fog_light_color = Color(0.76, 0.87, 0.94)
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	_env.adjustment_enabled = true
-	_env.adjustment_contrast = 1.06
-	_env.adjustment_saturation = 1.08
-	_env.adjustment_brightness = 1.02
+	_env.adjustment_contrast = 1.08
+	_env.adjustment_saturation = 1.12
+	_env.adjustment_brightness = 1.04
 	_env.glow_enabled = false
 
 	var world_env := WorldEnvironment.new()
@@ -204,6 +205,7 @@ func _setup_hud() -> void:
 	add_child(_hud)
 	_hud.setup(_city_layout, _vehicle)
 	_hud.navigation.bind_city_road_network(_road_net)
+	_hud.refresh_touch_blocking_controls()
 	_hud.camera_cycle_requested.connect(_on_camera_cycle)
 	_hud.zoom_delta_requested.connect(_on_zoom_delta)
 	_hud.camera_look_dragged.connect(_on_camera_look_drag)
@@ -400,18 +402,19 @@ func _apply_day_night(progress: float, force: bool = false) -> void:
 		_sun.light_energy = lerpf(0.24, 1.55, _day_factor) * sun_dim_now
 
 	if _sky_mat != null:
-		var sky_top: Color = Color(0.03, 0.05, 0.12).lerp(Color(0.20, 0.48, 0.84), _day_factor)
-		var horizon: Color = Color(0.08, 0.12, 0.20).lerp(Color(0.72, 0.84, 0.94), _day_factor)
-		horizon = horizon.lerp(Color(0.95, 0.56, 0.30), _twilight_w * 0.65)
+		var sky_top: Color = Color(0.03, 0.05, 0.12).lerp(Color(0.16, 0.46, 0.86), _day_factor)
+		var horizon: Color = Color(0.08, 0.12, 0.20).lerp(Color(0.74, 0.87, 0.96), _day_factor)
+		horizon = horizon.lerp(Color(0.96, 0.58, 0.30), _twilight_w * 0.68)
 		_sky_mat.sky_top_color = sky_top
 		_sky_mat.sky_horizon_color = horizon
-		_sky_mat.ground_horizon_color = horizon.darkened(0.20)
+		_sky_mat.ground_horizon_color = horizon.darkened(0.16)
 
 	if _env != null:
 		var amb_mul: float = _weather.ambient_mul if _weather != null else 1.0
-		_env.ambient_light_color = Color(0.18, 0.24, 0.34).lerp(Color(0.62, 0.72, 0.80), _day_factor)
-		_env.ambient_light_energy = lerpf(0.30, 0.74, _day_factor) * amb_mul
-		_env.fog_density = lerpf(0.00075, 0.0058, fog_now)
+		_env.ambient_light_color = Color(0.18, 0.24, 0.34).lerp(Color(0.64, 0.74, 0.82), _day_factor)
+		_env.ambient_light_energy = lerpf(0.30, 0.78, _day_factor) * amb_mul
+		_env.fog_light_color = _sky_mat.sky_horizon_color if _sky_mat != null else Color(0.74, 0.86, 0.94)
+		_env.fog_density = lerpf(0.00068, 0.0056, fog_now)
 
 	if _city_assets != null:
 		_city_assets.apply_day_factor(_day_factor)
@@ -526,11 +529,18 @@ func _update_camera(delta: float, snap: bool) -> void:
 
 	if snap or not _cam_initialized or _cam_mode == VehiclePresentation.CameraMode.CABIN or _cam_mode == VehiclePresentation.CameraMode.HOOD:
 		_cam_pos_smooth = target_pos
+		_cam_look_smooth = look_target
 		_camera.fov = target_fov
 		_cam_initialized = true
 	else:
-		_cam_pos_smooth = _cam_pos_smooth.lerp(target_pos, minf(1.0, delta * 10.5))
-		_camera.fov = lerpf(_camera.fov, target_fov, minf(1.0, delta * 6.5))
+		var spd_r: float = clampf(absf(_vehicle.get_signed_speed_ms()) / 24.5, 0.0, 1.0)
+		var xz_alpha: float = minf(1.0, delta * lerpf(8.5, 13.0, spd_r))
+		var y_alpha: float = minf(1.0, delta * 7.2)
+		_cam_pos_smooth.x = lerpf(_cam_pos_smooth.x, target_pos.x, xz_alpha)
+		_cam_pos_smooth.z = lerpf(_cam_pos_smooth.z, target_pos.z, xz_alpha)
+		_cam_pos_smooth.y = lerpf(_cam_pos_smooth.y, target_pos.y, y_alpha)
+		_cam_look_smooth = _cam_look_smooth.lerp(look_target, minf(1.0, delta * 14.0))
+		_camera.fov = lerpf(_camera.fov, target_fov, minf(1.0, delta * 5.8))
 
 	_camera.global_position = _cam_pos_smooth
-	_camera.look_at(look_target, Vector3.UP)
+	_camera.look_at(_cam_look_smooth, Vector3.UP)

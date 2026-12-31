@@ -143,7 +143,17 @@ func apply_layout(vp: Vector2, safe_l: float, safe_r: float, safe_t: float, left
 		var dx: float = safe_l + 12.0 if left_hand else (vp.x - safe_r - 360.0)
 		_drawer_panel.position = Vector2(dx, safe_t + 62.0)
 	if _prompt_panel != null:
-		_prompt_panel.position = Vector2((vp.x - 290.0) * 0.5, vp.y - 122.0)
+		_prompt_panel.position = Vector2((vp.x - 290.0) * 0.5, vp.y - 126.0)
+
+func get_interactive_controls() -> Array[Control]:
+	var out: Array[Control] = []
+	if _events_btn != null:
+		out.append(_events_btn)
+	if _prompt_panel != null:
+		out.append(_prompt_panel)
+	if _drawer_panel != null:
+		out.append(_drawer_panel)
+	return out
 
 func is_drawer_open() -> bool:
 	return _drawer_open

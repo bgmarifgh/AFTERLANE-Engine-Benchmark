@@ -204,6 +204,12 @@ func apply_layout(vp: Vector2, safe_t: float) -> void:
 	if _results_panel != null:
 		_results_panel.position = Vector2((vp.x - 356.0) * 0.5, (vp.y - 250.0) * 0.5)
 
+func get_interactive_controls() -> Array[Control]:
+	var out: Array[Control] = []
+	if _results_panel != null:
+		out.append(_results_panel)
+	return out
+
 func update_from_manager(rm: RaceManager) -> void:
 	if rm == null or rm.driving_mode == RaceManager.DrivingMode.FREE_ROAM:
 		visible = false

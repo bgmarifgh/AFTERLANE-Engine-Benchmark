@@ -183,6 +183,20 @@ func get_map_frame() -> Control:
 func get_compass() -> HudWidgets.CompassStrip:
 	return _compass
 
+func get_interactive_controls() -> Array[Control]:
+	var out: Array[Control] = []
+	if _city_map_view != null:
+		out.append(_city_map_view)
+	if _minimap != null:
+		out.append(_minimap)
+	if _zoom_out_btn != null:
+		out.append(_zoom_out_btn)
+	if _zoom_in_btn != null:
+		out.append(_zoom_in_btn)
+	if _orient_btn != null:
+		out.append(_orient_btn)
+	return out
+
 func set_display_options(show_compass: bool, show_road_name: bool) -> void:
 	_show_compass = show_compass
 	_show_road_name = show_road_name
@@ -416,12 +430,14 @@ class _CityVectorMapView:
 	var _mp_markers: Array[Dictionary] = []
 	var is_fullscreen: bool = false
 	var _dragging: bool = false
+	var _last_sig: String = ""
 
 	func _ready() -> void:
 		clip_contents = true
 
 	func set_network(net: CityRoadNetwork) -> void:
 		_net = net
+		_last_sig = ""
 		queue_redraw()
 
 	func update_view(
@@ -444,7 +460,17 @@ class _CityVectorMapView:
 		_dest_xz = dest_xz
 		_checkpoints = checkpoints
 		_mp_markers = mp_markers
-		queue_redraw()
+		var sig: String = "%d,%d,%d,%d,%d,%d,%d,%d,%d" % [
+			int(roundf(_focus_xz.x)), int(roundf(_focus_xz.y)),
+			int(roundf(_car_xz.x)), int(roundf(_car_xz.y)),
+			int(roundf(_car_yaw * 30.0)), int(roundf(_radius_m)),
+			1 if _heading_up else 0,
+			1 if _has_dest else 0,
+			_checkpoints.size() * 31 + _mp_markers.size()
+		]
+		if sig != _last_sig:
+			_last_sig = sig
+			queue_redraw()
 
 	func _gui_input(event: InputEvent) -> void:
 		if is_fullscreen:

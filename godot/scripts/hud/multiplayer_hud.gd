@@ -214,6 +214,14 @@ func apply_layout(vp: Vector2, safe_l: float, safe_r: float, safe_t: float, left
 		var ox: float = safe_l + 8.0 if not left_hand else (vp.x - safe_r - 240.0)
 		_diag_panel.position = Vector2(ox, safe_t + 258.0)
 
+func get_interactive_controls() -> Array[Control]:
+	var out: Array[Control] = []
+	if _mp_btn != null:
+		out.append(_mp_btn)
+	if _drawer != null:
+		out.append(_drawer)
+	return out
+
 func is_drawer_open() -> bool:
 	return _drawer_open
 

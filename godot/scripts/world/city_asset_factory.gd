@@ -76,30 +76,32 @@ func _make_window_tex(base_col: Color, glass_col: Color, glow_col: Color, cols: 
 	}
 
 func _make_asphalt_tex() -> ImageTexture:
-	var sz: int = 64
+	var sz: int = 128
 	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 44219
 	for y in range(sz):
+		var wy: float = sin(float(y) / float(sz) * TAU) * 0.008
 		for x in range(sz):
-			var n: float = rng.randf_range(-0.025, 0.025)
-			var b: float = 0.165 + n
-			img.set_pixel(x, y, Color(b, b * 1.02, b * 1.06))
+			var n: float = rng.randf_range(-0.028, 0.028)
+			var coarse: float = sin(float(x) * 0.24) * cos(float(y) * 0.19) * 0.010
+			var b: float = clampf(0.168 + n + coarse + wy, 0.11, 0.24)
+			img.set_pixel(x, y, Color(b, b * 1.02, b * 1.07))
 	return ImageTexture.create_from_image(img)
 
 func _build_materials() -> void:
 	mat_asphalt = StandardMaterial3D.new()
 	mat_asphalt.albedo_texture = _make_asphalt_tex()
-	mat_asphalt.albedo_color = Color(0.95, 0.96, 1.0)
-	mat_asphalt.uv1_scale = Vector3(0.18, 0.18, 0.18)
+	mat_asphalt.albedo_color = Color(0.96, 0.97, 1.0)
+	mat_asphalt.uv1_scale = Vector3(0.16, 0.16, 0.16)
 	mat_asphalt.uv1_triplanar = true
-	mat_asphalt.roughness = 0.86
-	mat_asphalt.metallic = 0.02
-	wet_mats.append({"mat": mat_asphalt, "base_rough": 0.86, "wet_rough": 0.24, "base_col": mat_asphalt.albedo_color, "darken": 0.72})
+	mat_asphalt.roughness = 0.80
+	mat_asphalt.metallic = 0.04
+	wet_mats.append({"mat": mat_asphalt, "base_rough": 0.80, "wet_rough": 0.22, "base_col": mat_asphalt.albedo_color, "darken": 0.72})
 
-	mat_lane_white = _simple_mat(Color(0.93, 0.94, 0.95), 0.78, 0.0)
-	mat_lane_yellow = _simple_mat(Color(0.96, 0.74, 0.18), 0.78, 0.0)
-	mat_sidewalk = _simple_mat(Color(0.76, 0.77, 0.75), 0.88, 0.0)
+	mat_lane_white = _simple_mat(Color(0.96, 0.97, 0.98), 0.72, 0.0)
+	mat_lane_yellow = _simple_mat(Color(0.98, 0.76, 0.16), 0.72, 0.0)
+	mat_sidewalk = _simple_mat(Color(0.77, 0.78, 0.76), 0.86, 0.0)
 	mat_concrete = _simple_mat(Color(0.68, 0.70, 0.69), 0.86, 0.04)
 
 	mat_grass = StandardMaterial3D.new()
@@ -137,11 +139,11 @@ func _build_materials() -> void:
 	mat_sign_blue = _simple_mat(Color(0.10, 0.36, 0.74), 0.55, 0.1)
 	mat_sign_red = _simple_mat(Color(0.76, 0.14, 0.14), 0.55, 0.1)
 
-	mat_bark = _simple_mat(Color(0.32, 0.24, 0.18), 0.94, 0.0)
-	mat_foliage_a = _simple_mat(Color(0.19, 0.44, 0.17), 0.86, 0.0)
-	mat_foliage_b = _simple_mat(Color(0.25, 0.52, 0.20), 0.86, 0.0)
-	mat_foliage_hedge = _simple_mat(Color(0.16, 0.38, 0.15), 0.88, 0.0)
-	mat_flower = _simple_mat(Color(0.92, 0.44, 0.52), 0.82, 0.0)
+	mat_bark = _simple_mat(Color(0.32, 0.24, 0.17), 0.94, 0.0)
+	mat_foliage_a = _simple_mat(Color(0.17, 0.47, 0.16), 0.82, 0.0)
+	mat_foliage_b = _simple_mat(Color(0.24, 0.56, 0.19), 0.82, 0.0)
+	mat_foliage_hedge = _simple_mat(Color(0.14, 0.41, 0.14), 0.85, 0.0)
+	mat_flower = _simple_mat(Color(0.95, 0.45, 0.54), 0.80, 0.0)
 
 func _make_tower_mat(frame_c: Color, glass_c: Color, glow_c: Color, cols: int, rows: int, seed_val: int) -> StandardMaterial3D:
 	var tx: Dictionary = _make_window_tex(frame_c, glass_c, glow_c, cols, rows, seed_val)

@@ -205,8 +205,29 @@ func setup(world_layout: WorldLayout, vehicle_ctrl: VehicleController) -> void:
 		)
 
 	_apply_hud_settings()
+	refresh_touch_blocking_controls()
 	get_viewport().size_changed.connect(_apply_hud_settings)
 	_is_initialized = true
+
+func refresh_touch_blocking_controls() -> void:
+	if touch_controls == null:
+		return
+	var list: Array[Control] = []
+	if _settings_btn != null:
+		list.append(_settings_btn)
+	if _settings_drawer != null:
+		list.append(_settings_drawer)
+	if _layout_done_btn != null:
+		list.append(_layout_done_btn)
+	if navigation != null:
+		list.append_array(navigation.get_interactive_controls())
+	if event_discovery != null:
+		list.append_array(event_discovery.get_interactive_controls())
+	if multiplayer_hud != null:
+		list.append_array(multiplayer_hud.get_interactive_controls())
+	if race_hud != null:
+		list.append_array(race_hud.get_interactive_controls())
+	touch_controls.set_blocking_ui_controls(list)
 
 func _build_status_pill() -> void:
 	_status_pill = PanelContainer.new()
@@ -604,6 +625,7 @@ func _apply_hud_settings() -> void:
 		event_discovery.apply_layout(vp, safe_l, safe_r, safe_t, left_hand, _settings_btn.position)
 	if multiplayer_hud != null:
 		multiplayer_hud.apply_layout(vp, safe_l, safe_r, safe_t, left_hand, _settings_btn.position)
+	refresh_touch_blocking_controls()
 	_sync_drawer_labels()
 
 func _on_control_offset_committed(key: String, offset: Vector2) -> void:
@@ -695,7 +717,10 @@ func collect_vehicle_input(delta: float) -> VehicleInputState:
 		or (multiplayer_hud != null and multiplayer_hud.is_drawer_open())
 		or (_race_manager != null and _race_manager.results_open)
 	)
-	if not _is_initialized or navigation.is_world_map_open() or _layout_edit_mode or _drawer_open or race_overlay_open:
+	var controls_blocked: bool = (not _is_initialized or navigation.is_world_map_open() or _layout_edit_mode or _drawer_open or race_overlay_open)
+	if touch_controls != null:
+		touch_controls.set_input_blocked(controls_blocked)
+	if controls_blocked:
 		return _merged_input
 
 	touch_controls.step_controls(delta)
@@ -814,5 +839,5 @@ func release_all_touch_inputs() -> void:
 		touch_controls.release_all_inputs()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		release_all_touch_inputs()

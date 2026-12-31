@@ -26,13 +26,43 @@ var _horn_player: AudioStreamPlayer3D
 var _horn_stream: AudioStreamWAV
 var _horn_active: bool = false
 var _horn_pulse_timer: float = 0.0
+var _drift_swing_smooth: float = 0.0
+var _look_ahead_smooth: float = 0.0
+# Reusable camera anchor dictionary (zero per-frame allocations)
+var _cam_anchor: Dictionary = {
+	"pos": Vector3.ZERO,
+	"target": Vector3.ZERO,
+	"fov": 64.0,
+	"is_interior": false
+}
 
 func bind_car(car_node: Node3D, defn: VehicleDefinition, allow_spotlights: bool = true) -> void:
 	_car_node = car_node
 	_car = car_node as DrivableCar
 	definition = defn
 	_allow_spotlights = allow_spotlights
+	_drift_swing_smooth = 0.0
+	_look_ahead_smooth = 0.0
+	_enhance_charger_materials()
 	_ensure_horn_audio()
+
+func _enhance_charger_materials() -> void:
+	# Subtle polish on the real 1970 Charger R/T materials for crisp gl_compatibility daylight reflections.
+	# Zero modification to geometry, wheels, suspension, lights, or DrivableCar physics.
+	if _car == null:
+		return
+	if _car._body_mat != null:
+		_car._body_mat.roughness = 0.14
+		_car._body_mat.metallic = 0.78
+		_car._body_mat.clearcoat_enabled = true
+		_car._body_mat.clearcoat = 1.0
+		_car._body_mat.clearcoat_roughness = 0.05
+	if _car._chrome_mat != null:
+		_car._chrome_mat.roughness = 0.09
+		_car._chrome_mat.metallic = 0.98
+	if _car._glass_mat != null:
+		_car._glass_mat.roughness = 0.08
+		_car._glass_mat.metallic = 0.28
 
 func get_car_node() -> Node3D:
 	return _car_node
@@ -199,45 +229,55 @@ func get_camera_anchor(
 	fov_base: float = 64.0
 ) -> Dictionary:
 	if _car_node == null:
-		return {
-			"pos": Vector3(0.0, 4.0, 8.0),
-			"target": Vector3.ZERO,
-			"fov": fov_base,
-			"is_interior": false
-		}
+		_cam_anchor["pos"] = Vector3(0.0, 4.0, 8.0)
+		_cam_anchor["target"] = Vector3.ZERO
+		_cam_anchor["fov"] = fov_base
+		_cam_anchor["is_interior"] = false
+		return _cam_anchor
 
 	var car_pos: Vector3 = _car_node.global_position
 	var car_yaw: float = _car.vehicle_yaw if _car != null else _car_node.rotation.y
-	var total_yaw: float = car_yaw + look_yaw
+	var steer_norm: float = clampf(_car.steer_angle / 0.50, -1.0, 1.0) if _car != null else 0.0
+	var signed_spd: float = _car.signed_speed if _car != null else 0.0
+	var speed_ratio: float = clampf(absf(signed_spd) / 24.5, 0.0, 1.0)
+
+	# Compute lateral drift slip velocity relative to vehicle heading for subtle chase-camera swing
+	var slip_bias: float = 0.0
+	if _car != null and absf(signed_spd) > 2.5:
+		var v_fwd := Vector2(-sin(car_yaw), -cos(car_yaw))
+		var v_right := Vector2(cos(car_yaw), -sin(car_yaw))
+		var lat_v: float = _car.velocity_xz.dot(v_right)
+		var fwd_v: float = maxf(absf(_car.velocity_xz.dot(v_fwd)), 2.5)
+		var slip_ratio: float = clampf(lat_v / fwd_v, -0.55, 0.55)
+		slip_bias = clampf(slip_ratio * 0.28 + steer_norm * 0.14 * speed_ratio, -0.26, 0.26)
+	_drift_swing_smooth = lerpf(_drift_swing_smooth, slip_bias, 0.12)
+	_look_ahead_smooth = lerpf(_look_ahead_smooth, steer_norm * 0.95 * speed_ratio, 0.12)
+
+	var total_yaw: float = car_yaw + look_yaw - (_drift_swing_smooth if (mode == CameraMode.CHASE or mode == CameraMode.CLOSE) else 0.0)
 	var fwd := Vector3(-sin(total_yaw), 0.0, -cos(total_yaw))
 	var right := Vector3(cos(total_yaw), 0.0, -sin(total_yaw))
-	var speed_ratio: float = clampf(absf(_car.signed_speed) / 24.5, 0.0, 1.0) if _car != null else 0.0
 
 	match mode:
 		CameraMode.CABIN:
 			var seat_xf: Transform3D = _car.get_driver_seat_world_transform() if _car != null else _car_node.global_transform
 			var eye_pos: Vector3 = seat_xf.origin + seat_xf.basis * Vector3(0.0, 1.12, -0.05)
 			var look_dir: Vector3 = (fwd * cos(look_pitch) + Vector3.UP * sin(look_pitch)).normalized()
-			return {
-				"pos": eye_pos,
-				"target": eye_pos + look_dir * 14.0,
-				"fov": clampf(fov_base + 4.0 + speed_ratio * 4.5, 58.0, 78.0),
-				"is_interior": true
-			}
+			_cam_anchor["pos"] = eye_pos
+			_cam_anchor["target"] = eye_pos + look_dir * 14.0
+			_cam_anchor["fov"] = clampf(fov_base + 4.0 + speed_ratio * 5.0, 58.0, 78.0)
+			_cam_anchor["is_interior"] = true
 		CameraMode.HOOD:
 			var hood_local := Vector3(0.0, 1.16, -0.78)
 			var hood_pos: Vector3 = _car_node.global_transform * hood_local
 			var look_h: Vector3 = (fwd * cos(look_pitch) + Vector3.UP * sin(look_pitch)).normalized()
-			return {
-				"pos": hood_pos,
-				"target": hood_pos + look_h * 18.0,
-				"fov": clampf(fov_base + 6.0 + speed_ratio * 7.5, 62.0, 82.0),
-				"is_interior": false
-			}
+			_cam_anchor["pos"] = hood_pos
+			_cam_anchor["target"] = hood_pos + look_h * 18.0
+			_cam_anchor["fov"] = clampf(fov_base + 6.0 + speed_ratio * 9.5, 62.0, 84.0)
+			_cam_anchor["is_interior"] = false
 		CameraMode.CLOSE:
-			var close_dist: float = clampf(zoom_distance * 0.78, 3.8, 7.6)
-			var close_pitch: float = clampf(0.18 + look_pitch, -0.08, 0.72)
-			var offset_c: Vector3 = (-fwd * cos(close_pitch) + Vector3.UP * sin(close_pitch)) * close_dist + Vector3.UP * 1.18
+			var close_dist: float = clampf(zoom_distance * 0.76 + speed_ratio * 0.85, 3.8, 8.2)
+			var close_pitch: float = clampf(0.17 + look_pitch, -0.08, 0.72)
+			var offset_c: Vector3 = (-fwd * cos(close_pitch) + Vector3.UP * sin(close_pitch)) * close_dist + Vector3.UP * 1.14
 			var pos_c: Vector3 = car_pos + offset_c
 			var gy_c: float = _sample_ground_y(pos_c.x, pos_c.z) + 0.55
 			if pos_c.y < gy_c:
@@ -245,16 +285,14 @@ func get_camera_anchor(
 			var ceil_c: float = _sample_ceiling_y(pos_c.x, pos_c.z, car_pos.y)
 			if pos_c.y > ceil_c:
 				pos_c.y = maxf(gy_c, ceil_c)
-			return {
-				"pos": pos_c,
-				"target": car_pos + Vector3.UP * 0.96 + fwd * 1.2 + right * 0.0,
-				"fov": clampf(fov_base + 2.0 + speed_ratio * 6.5, 58.0, 78.0),
-				"is_interior": false
-			}
+			_cam_anchor["pos"] = pos_c
+			_cam_anchor["target"] = car_pos + Vector3.UP * 0.96 + fwd * 1.5 - right * (_look_ahead_smooth * 0.45)
+			_cam_anchor["fov"] = clampf(fov_base + 2.0 + speed_ratio * 8.0, 58.0, 78.0)
+			_cam_anchor["is_interior"] = false
 		_:
-			var chase_dist: float = clampf(zoom_distance, 4.6, 12.2)
-			var chase_pitch: float = clampf(0.24 + look_pitch, -0.05, 0.85)
-			var offset: Vector3 = (-fwd * cos(chase_pitch) + Vector3.UP * sin(chase_pitch)) * chase_dist + Vector3.UP * 1.38
+			var chase_dist: float = clampf(zoom_distance + speed_ratio * 1.35, 4.8, 13.0)
+			var chase_pitch: float = clampf(0.22 + look_pitch - speed_ratio * 0.03, -0.05, 0.85)
+			var offset: Vector3 = (-fwd * cos(chase_pitch) + Vector3.UP * sin(chase_pitch)) * chase_dist + Vector3.UP * (1.36 + speed_ratio * 0.14)
 			var pos: Vector3 = car_pos + offset
 			var gy: float = _sample_ground_y(pos.x, pos.z) + 0.60
 			if pos.y < gy:
@@ -262,12 +300,11 @@ func get_camera_anchor(
 			var ceil_y: float = _sample_ceiling_y(pos.x, pos.z, car_pos.y)
 			if pos.y > ceil_y:
 				pos.y = maxf(gy, ceil_y)
-			return {
-				"pos": pos,
-				"target": car_pos + Vector3.UP * 1.05 + fwd * 1.6,
-				"fov": clampf(fov_base + speed_ratio * 8.5, 60.0, 82.0),
-				"is_interior": false
-			}
+			_cam_anchor["pos"] = pos
+			_cam_anchor["target"] = car_pos + Vector3.UP * 1.02 + fwd * (2.0 + speed_ratio * 1.2) - right * (_look_ahead_smooth * 0.65)
+			_cam_anchor["fov"] = clampf(fov_base + speed_ratio * 11.5, 62.0, 82.0)
+			_cam_anchor["is_interior"] = false
+	return _cam_anchor
 
 func _sample_ground_y(x: float, z: float) -> float:
 	if height_provider.is_valid():

@@ -17,7 +17,9 @@ const COL_MUTED := Color(0.66, 0.70, 0.68)
 
 class SteeringWheelControl:
 	extends Control
-	## Analog touch-drag classic 3-spoke muscle steering wheel with spring self-centering.
+	## Dual-mode classic 3-spoke muscle steering wheel:
+	## - Tap/hold LEFT or RIGHT half for immediate responsive steering.
+	## - Drag around the rim or horizontally for smooth analog control.
 	## Outputs steer_value in [-1.0 (right), +1.0 (left)] matching DrivableCar convention.
 	var steer_value: float = 0.0
 	var sensitivity: float = 1.0
@@ -26,6 +28,8 @@ class SteeringWheelControl:
 	var touch_id: int = -1
 	var _mouse_active: bool = false
 	var _start_angle: float = 0.0
+	var _start_local: Vector2 = Vector2.ZERO
+	var _drag_mode: String = "tap" # "tap" | "rotary"
 	var _accum_rad: float = 0.0
 
 	func _ready() -> void:
@@ -35,6 +39,7 @@ class SteeringWheelControl:
 		active = false
 		touch_id = -1
 		_mouse_active = false
+		_drag_mode = "tap"
 		_accum_rad = 0.0
 		steer_value = 0.0
 		queue_redraw()
@@ -47,9 +52,21 @@ class SteeringWheelControl:
 		else:
 			touch_id = id
 		active = true
+		_start_local = local_p
 		var off: Vector2 = local_p - c
 		_start_angle = atan2(off.y, off.x) if off.length() > 14.0 else -PI * 0.5
-		_accum_rad = -steer_value * (PI * 0.48)
+
+		# Immediate left/right tap steering when pressing either side of the wheel zone.
+		var nx: float = off.x / maxf(c.x, 1.0)
+		if absf(nx) >= 0.22:
+			_drag_mode = "tap"
+			var tap_dir: float = -signf(nx) # left half => +1.0 (LEFT), right half => -1.0 (RIGHT)
+			var tap_mag: float = clampf((absf(nx) - 0.16) / 0.58, 0.55, 1.0)
+			steer_value = clampf(tap_dir * tap_mag * sensitivity, -1.0, 1.0)
+			_accum_rad = -steer_value * (PI * 0.48)
+		else:
+			_drag_mode = "rotary"
+			_accum_rad = -steer_value * (PI * 0.48)
 		queue_redraw()
 
 	func update_drag(screen_pos: Vector2) -> void:
@@ -58,16 +75,30 @@ class SteeringWheelControl:
 		var local_p: Vector2 = get_global_transform_with_canvas().affine_inverse() * screen_pos
 		var c: Vector2 = size * 0.5
 		var off: Vector2 = local_p - c
-		var raw_s: float = 0.0
-		if off.length() > 18.0:
+		var moved: float = local_p.distance_to(_start_local)
+		if _drag_mode == "tap" and moved > 18.0:
+			_drag_mode = "rotary"
+			_start_angle = atan2(off.y, off.x) if off.length() > 14.0 else -PI * 0.5
+
+		var raw_s: float = steer_value
+		if _drag_mode == "tap":
+			var nx: float = off.x / maxf(c.x, 1.0)
+			if absf(nx) >= 0.18:
+				var tap_dir: float = -signf(nx)
+				var tap_mag: float = clampf((absf(nx) - 0.14) / 0.58, 0.55, 1.0)
+				raw_s = clampf(tap_dir * tap_mag * sensitivity, -1.0, 1.0)
+			else:
+				raw_s = 0.0
+			_accum_rad = -raw_s * (PI * 0.48)
+		elif off.length() > 22.0 and absf(off.y) > 10.0:
 			var ang: float = atan2(off.y, off.x)
 			var delta: float = wrapf(ang - _start_angle, -PI, PI)
 			_start_angle = ang
 			_accum_rad = clampf(_accum_rad + delta * sensitivity, -PI * 0.62, PI * 0.62)
 			raw_s = clampf(-_accum_rad / (PI * 0.48), -1.0, 1.0)
 		else:
-			# Fallback for tight center drags: horizontal thumb deflection
-			raw_s = clampf((-off.x / maxf(c.x * 0.72, 1.0)) * sensitivity, -1.0, 1.0)
+			# Direct horizontal deflection works intuitively anywhere across center/bottom.
+			raw_s = clampf((-off.x / maxf(c.x * 0.70, 1.0)) * sensitivity, -1.0, 1.0)
 			_accum_rad = -raw_s * (PI * 0.48)
 		steer_value = 0.0 if absf(raw_s) < 0.04 else raw_s
 		queue_redraw()
@@ -76,20 +107,21 @@ class SteeringWheelControl:
 		active = false
 		touch_id = -1
 		_mouse_active = false
+		_drag_mode = "tap"
 		queue_redraw()
 
 	func step_spring(delta: float) -> void:
 		if active:
 			return
 		if absf(steer_value) > 0.004:
-			steer_value = lerpf(steer_value, 0.0, minf(1.0, delta * 13.5))
+			steer_value = lerpf(steer_value, 0.0, minf(1.0, delta * 14.5))
 			_accum_rad = -steer_value * (PI * 0.48)
 			if absf(steer_value) <= 0.008:
 				steer_value = 0.0
 				_accum_rad = 0.0
 			queue_redraw()
 
-	func contains_screen_point(screen_pos: Vector2, pad: float = 16.0) -> bool:
+	func contains_screen_point(screen_pos: Vector2, pad: float = 18.0) -> bool:
 		var local_p: Vector2 = get_global_transform_with_canvas().affine_inverse() * screen_pos
 		return local_p.distance_to(size * 0.5) <= (minf(size.x, size.y) * 0.5 + pad)
 
@@ -99,35 +131,42 @@ class SteeringWheelControl:
 		var rot: float = -steer_value * max_visual_rad
 
 		# Soft translucent backing disc & subtle steering arc indicator
-		draw_circle(c, r_outer + 8.0, Color(0.03, 0.04, 0.05, 0.34 if not active else 0.50))
-		draw_arc(c, r_outer + 8.0, 0.0, TAU, 48, Color(0.76, 0.78, 0.74, 0.24), 1.4, true)
+		draw_circle(c, r_outer + 8.0, Color(0.03, 0.04, 0.05, 0.38 if not active else 0.56))
+		draw_arc(c, r_outer + 8.0, 0.0, TAU, 48, Color(0.76, 0.78, 0.74, 0.28), 1.4, true)
 		if absf(steer_value) > 0.04:
 			var arc_ang: float = -steer_value * deg_to_rad(86.0)
-			draw_arc(c, r_outer + 8.0, -PI * 0.5, -PI * 0.5 + arc_ang, 24, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.85), 3.4, true)
+			draw_arc(c, r_outer + 8.0, -PI * 0.5, -PI * 0.5 + arc_ang, 24, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.90), 3.6, true)
+
+		# Subtle left / right tap-zone chevron hints on backing disc
+		var l_col: Color = Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.95) if (active and steer_value > 0.12) else Color(0.86, 0.90, 0.94, 0.38)
+		var r_col: Color = Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.95) if (active and steer_value < -0.12) else Color(0.86, 0.90, 0.94, 0.38)
+		var l_tip := c + Vector2(-(r_outer + 4.0), 0.0)
+		var r_tip := c + Vector2( r_outer + 4.0, 0.0)
+		draw_colored_polygon(PackedVector2Array([l_tip, l_tip + Vector2(10.0, -7.0), l_tip + Vector2(10.0, 7.0)]), l_col)
+		draw_colored_polygon(PackedVector2Array([r_tip, r_tip + Vector2(-10.0, -7.0), r_tip + Vector2(-10.0, 7.0)]), r_col)
+
 		# Center 12-o'clock reference tick
-		draw_line(c + Vector2(0.0, -(r_outer + 12.0)), c + Vector2(0.0, -(r_outer + 4.0)), Color(0.95, 0.94, 0.88, 0.68), 2.0, true)
+		draw_line(c + Vector2(0.0, -(r_outer + 12.0)), c + Vector2(0.0, -(r_outer + 4.0)), Color(0.95, 0.94, 0.88, 0.72), 2.0, true)
 
 		# Three brushed-metal muscle spokes rotating with wheel
-		var spoke_angles: Array[float] = [0.0, PI, PI * 0.5] # left/right/bottom
+		var spoke_angles: Array[float] = [0.0, PI, PI * 0.5]
 		for sa in spoke_angles:
 			var a: float = sa + rot
 			var d := Vector2(cos(a), sin(a))
-			var sp_col := Color(0.72, 0.74, 0.76, 0.86 if active else 0.68)
+			var sp_col := Color(0.76, 0.78, 0.80, 0.90 if active else 0.72)
 			draw_line(c + d * 14.0, c + d * (r_outer - 8.0), sp_col, 9.5, true)
-			# Classic muscle spoke lightening cutout dot
 			draw_circle(c + d * (r_outer * 0.56), 3.0, Color(0.08, 0.09, 0.11, 0.88))
 
 		# Leather-wrapped rim (thicker comfortable grip + top amber stripe marker)
-		draw_arc(c, r_outer - 2.0, 0.0, TAU, 52, Color(0.05, 0.055, 0.065, 0.92), 19.0, true)
-		draw_arc(c, r_outer - 2.0, 0.0, TAU, 52, Color(0.24, 0.22, 0.21, 0.94 if active else 0.82), 14.0, true)
+		draw_arc(c, r_outer - 2.0, 0.0, TAU, 52, Color(0.05, 0.055, 0.065, 0.94), 19.0, true)
+		draw_arc(c, r_outer - 2.0, 0.0, TAU, 52, Color(0.24, 0.22, 0.21, 0.96 if active else 0.84), 14.0, true)
 		draw_arc(c, r_outer - 2.0, rot - PI * 0.5 - 0.16, rot - PI * 0.5 + 0.16, 12, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.98), 14.2, true)
-		# Inner rim highlight ring
 		draw_arc(c, r_outer - 9.0, 0.0, TAU, 48, Color(0.68, 0.70, 0.72, 0.30), 1.4, true)
 
 		# Center horn cap
 		draw_circle(c, 25.0, Color(0.07, 0.08, 0.10, 0.95))
-		draw_arc(c, 25.0, 0.0, TAU, 24, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.86 if active else 0.48), 2.2, true)
-		draw_circle(c, 7.5, Color(0.80, 0.82, 0.84, 0.72))
+		draw_arc(c, 25.0, 0.0, TAU, 24, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.88 if active else 0.52), 2.2, true)
+		draw_circle(c, 7.5, Color(0.84, 0.86, 0.88, 0.78))
 
 
 class AnalogJoystickControl:
