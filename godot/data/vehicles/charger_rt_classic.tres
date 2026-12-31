@@ -1,0 +1,65 @@
+[gd_resource type="Resource" script_class="VehicleDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicles/vehicle_definition.gd" id="1_vehdef"]
+
+[resource]
+script = ExtResource("1_vehdef")
+vehicle_id = "charger_rt_classic"
+display_name = "Charger R/T Classic"
+vehicle_class = 0
+vehicle_scene_path = ""
+vehicle_script_path = "res://scripts/drivable_car.gd"
+max_speed_asphalt_ms = 24.5
+max_speed_gravel_ms = 17.8
+max_speed_grass_ms = 13.8
+max_reverse_speed_ms = 7.4
+accel_rate = 10.6
+brake_rate = 15.0
+handbrake_rate = 18.5
+reverse_accel = 5.8
+steer_low_rad = 0.56
+steer_high_rad = 0.16
+drivetrain = 0
+gear_ratios = PackedFloat32Array(2.47, 1.77, 1.34, 1.0)
+asphalt_grip = 8.8
+wet_grip = 7.48
+gravel_grip = 5.8
+grass_grip = 4.6
+drift_handbrake_grip_mul = 0.36
+drift_stability = 1.0
+paint_presets = Array[Dictionary]([{
+"color": Color(0.055, 0.058, 0.065, 1),
+"id": "jet_black",
+"metallic": 0.72,
+"name": "Jet Black Metallic",
+"roughness": 0.18
+}, {
+"color": Color(0.11, 0.48, 0.18, 1),
+"id": "emerald_green",
+"metallic": 0.58,
+"name": "Forest Emerald",
+"roughness": 0.22
+}, {
+"color": Color(0.11, 0.32, 0.62, 1),
+"id": "cobalt_blue",
+"metallic": 0.62,
+"name": "Cobalt Blue",
+"roughness": 0.2
+}, {
+"color": Color(0.68, 0.09, 0.08, 1),
+"id": "crimson_red",
+"metallic": 0.55,
+"name": "Crimson Red",
+"roughness": 0.22
+}])
+rim_presets = Array[Dictionary]([{
+"id": "classic_5spoke_chrome",
+"name": "Deep-Dish 5-Spoke Chrome"
+}, {
+"id": "satin_black_torque",
+"name": "Satin Black Torque"
+}, {
+"id": "brushed_alloy",
+"name": "Brushed Alloy"
+}])
+ride_height_offset_m = 0.0

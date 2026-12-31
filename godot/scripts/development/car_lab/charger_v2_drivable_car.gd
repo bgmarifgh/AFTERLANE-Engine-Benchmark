@@ -1,4 +1,4 @@
-class_name DrivableCar
+class_name ChargerV2Source
 extends Node3D
 
 ## AFTERLANE — Improved Procedural 1970 Dodge Charger R/T
