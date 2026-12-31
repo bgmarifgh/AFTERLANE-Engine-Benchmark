@@ -10,7 +10,7 @@ config_version=5
 config/name="AFTERLANE"
 config/description="AFTERLANE v0.13.0-pipeline — PBR normal+ORM asphalt, selective static occlusion culling, ReflectionProbe, toggleable restrained bloom, 1970 Charger R/T supercharger, AudioManager + ObjectPool, top compass strip, district minimap labels, and 8-scenario profiler."
 config/version="0.13.0-pipeline"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/racing/racing_main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"
 

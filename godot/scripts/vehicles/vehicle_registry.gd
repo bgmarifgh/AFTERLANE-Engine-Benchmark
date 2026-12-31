@@ -8,6 +8,7 @@ extends RefCounted
 
 const DEFAULT_DATA_DIR: String = "res://data/vehicles"
 const DEFAULT_VEHICLE_ID: String = "charger_rt_classic"
+const DEFAULT_VEHICLE_PATH: String = "res://data/vehicles/charger_rt_classic.tres"
 
 var _definitions: Dictionary = {} # vehicle_id: String -> VehicleDefinition
 var _order: Array[String] = []
@@ -21,22 +22,25 @@ func clear() -> void:
 func load_default_catalog(data_dir: String = DEFAULT_DATA_DIR) -> int:
 	clear()
 	var dir := DirAccess.open(data_dir)
+	var seen_names: Dictionary = {}
+	var file_names: PackedStringArray = PackedStringArray()
 	if dir == null:
 		_validation_errors.append("Cannot open vehicle catalog directory: " + data_dir)
-		return 0
-
-	var file_names: PackedStringArray = PackedStringArray()
-	dir.list_dir_begin()
-	while true:
-		var fname: String = dir.get_next()
-		if fname.is_empty():
-			break
-		if dir.current_is_dir():
-			continue
-		if fname.ends_with(".tres") or fname.ends_with(".res"):
-			file_names.append(fname)
-	dir.list_dir_end()
-	file_names.sort()
+	else:
+		dir.list_dir_begin()
+		while true:
+			var fname: String = dir.get_next()
+			if fname.is_empty():
+				break
+			if dir.current_is_dir():
+				continue
+			# Exported Android PCKs remap .tres/.res files to .remap entries.
+			var clean_name: String = fname.trim_suffix(".remap")
+			if (clean_name.ends_with(".tres") or clean_name.ends_with(".res")) and not seen_names.has(clean_name):
+				seen_names[clean_name] = true
+				file_names.append(clean_name)
+		dir.list_dir_end()
+		file_names.sort()
 
 	var loaded_count: int = 0
 	for fname in file_names:
@@ -47,6 +51,14 @@ func load_default_catalog(data_dir: String = DEFAULT_DATA_DIR) -> int:
 			continue
 		if register_definition(res as VehicleDefinition, full_path):
 			loaded_count += 1
+
+	# Explicit export-safe fallback so the default vehicle still spawns if directory enumeration fails.
+	if _order.is_empty() and data_dir == DEFAULT_DATA_DIR and ResourceLoader.exists(DEFAULT_VEHICLE_PATH):
+		var fallback_res: Resource = ResourceLoader.load(DEFAULT_VEHICLE_PATH)
+		if fallback_res is VehicleDefinition:
+			if register_definition(fallback_res as VehicleDefinition, DEFAULT_VEHICLE_PATH):
+				loaded_count += 1
+				_validation_errors.append("Loaded default vehicle via explicit fallback: " + DEFAULT_VEHICLE_PATH)
 	return loaded_count
 
 func register_definition(defn: VehicleDefinition, source_label: String = "") -> bool:
