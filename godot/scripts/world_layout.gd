@@ -21,6 +21,24 @@ const GROUND_SIZE: float = 256.0
 const HALF_WORLD: float = 128.0
 const PLAYER_BOUND: float = 122.0 # Legacy origin-sector inner rim constant (preserved for E1-E5 references)
 
+# Opt-in Phase 2 city provider hooks (inactive by default — legacy survival scenes untouched).
+static var _city_height_cb: Callable = Callable()
+static var _city_surface_cb: Callable = Callable()
+static var _city_paved_cb: Callable = Callable()
+static var _city_nearest_road_cb: Callable = Callable()
+
+static func set_city_provider(height_cb: Callable, surface_cb: Callable, paved_cb: Callable, nearest_road_cb: Callable) -> void:
+	_city_height_cb = height_cb
+	_city_surface_cb = surface_cb
+	_city_paved_cb = paved_cb
+	_city_nearest_road_cb = nearest_road_cb
+
+static func clear_city_provider() -> void:
+	_city_height_cb = Callable()
+	_city_surface_cb = Callable()
+	_city_paved_cb = Callable()
+	_city_nearest_road_cb = Callable()
+
 # E2/Overhaul Wilderness Expansion counts (all instanced via MultiMeshInstance3D)
 const TREE_COUNT: int = 1280
 const ROCK_COUNT: int = 220
@@ -444,6 +462,8 @@ static func is_on_bridge(x: float, z: float) -> bool:
 
 static func sample_support_height(x: float, z: float) -> float:
 	## Unified height query for player feet & vehicle wheels so bridges support movement smoothly!
+	if _city_height_cb.is_valid():
+		return float(_city_height_cb.call(x, z))
 	return maxf(sample_height(x, z), bridge_deck_height(x, z))
 
 static func road_factor(x: float, z: float) -> float:
@@ -601,6 +621,8 @@ static func is_in_spawn_sightline(x: float, z: float) -> bool:
 	return x >= 5.0 and x <= TOWN_MIN_X + 2.0 and z >= 4.0 and z <= 25.0
 
 static func is_on_paved_road(x: float, z: float) -> bool:
+	if _city_paved_cb.is_valid():
+		return bool(_city_paved_cb.call(x, z))
 	if x >= PAVED_ROAD_START_X and x <= PAVED_ROAD_END_X:
 		if absf(z - road_center_z(x)) <= ROAD_HALF_WIDTH + 0.9:
 			return true
@@ -617,6 +639,8 @@ static func is_on_paved_road(x: float, z: float) -> bool:
 	return false
 
 static func sample_surface_type(x: float, z: float) -> String:
+	if _city_surface_cb.is_valid():
+		return str(_city_surface_cb.call(x, z))
 	if is_on_paved_road(x, z):
 		return "asphalt"
 	if is_on_bridge(x, z):
@@ -629,6 +653,8 @@ static func sample_surface_type(x: float, z: float) -> String:
 
 static func find_nearest_road_point(pos: Vector2) -> Dictionary:
 	## Returns nearest clear main-road (across full 2 km E-W corridor), town cross-street, depot spur, or farm lane point.
+	if _city_nearest_road_cb.is_valid():
+		return _city_nearest_road_cb.call(pos) as Dictionary
 	var cx: float = clampf(pos.x, -WORLD_PLAYER_BOUND + 6.0, WORLD_PLAYER_BOUND - 6.0)
 	var main_pt := Vector2(cx, road_center_z(cx))
 	var best_pt: Vector2 = main_pt
