@@ -28,6 +28,7 @@ var _network_manager: NetworkManager
 var _env: Environment
 var _sky_mat: ProceduralSkyMaterial
 var _sun: DirectionalLight3D
+var _reflection_probe: ReflectionProbe
 
 var _camera: Camera3D
 var _cam_mode: int = VehiclePresentation.CameraMode.CHASE
@@ -188,6 +189,17 @@ func _setup_vehicle() -> void:
 	if _vehicle.presentation != null:
 		_vehicle.presentation.height_provider = Callable(_road_net, "sample_support_height")
 		_vehicle.presentation.tunnel_ceiling_provider = Callable(_road_net, "get_tunnel_info")
+	var car_node: Node3D = _vehicle.get_car_node()
+	if car_node != null:
+		_reflection_probe = ReflectionProbe.new()
+		_reflection_probe.name = "VehicleReflectionProbe"
+		_reflection_probe.position = Vector3(0.0, 1.4, 0.0)
+		_reflection_probe.size = Vector3(18.0, 9.0, 18.0)
+		_reflection_probe.box_projection = false
+		_reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+		_reflection_probe.intensity = 0.72
+		_reflection_probe.max_distance = 36.0
+		car_node.add_child(_reflection_probe)
 
 func _setup_camera() -> void:
 	_camera = Camera3D.new()
@@ -212,6 +224,7 @@ func _setup_hud() -> void:
 	_hud.weather_cycle_requested.connect(_on_weather_cycle)
 	_hud.time_cycle_requested.connect(_on_time_cycle)
 	_hud.quality_cycle_requested.connect(_on_quality_cycle)
+	_hud.garage_requested.connect(_on_open_garage)
 
 	_city_streamer.sector_loaded.connect(func(coord: Vector2i, dist_name: String) -> void:
 		if _hud != null and not dist_name.is_empty():
@@ -355,6 +368,15 @@ func _on_time_cycle() -> void:
 	_apply_day_night(_day_progress, true)
 	_hud.show_toast("Time: %s" % _format_clock(_day_progress), 1.6)
 
+func _on_open_garage() -> void:
+	if _hud != null:
+		_hud.release_all_touch_inputs()
+	var garage_scene: String = "res://scenes/development/car_lab/car_preview.tscn"
+	if ResourceLoader.exists(garage_scene):
+		get_tree().change_scene_to_file(garage_scene)
+	elif _hud != null:
+		_hud.show_toast("Garage scene not available", 2.0)
+
 func _on_quality_cycle() -> void:
 	_quality_idx = (_quality_idx + 1) % QUALITY_LABELS.size()
 	_apply_quality_preset(_quality_idx, true)
@@ -366,6 +388,9 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 	if _sun != null:
 		_sun.shadow_enabled = (_quality_idx != 0)
 		_sun.directional_shadow_max_distance = 44.0 if _quality_idx == 1 else 68.0
+	if _reflection_probe != null:
+		_reflection_probe.visible = (_quality_idx != 0)
+		_reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 	if _env != null:
 		_env.glow_enabled = (_quality_idx == 2)
 	if _weather != null:

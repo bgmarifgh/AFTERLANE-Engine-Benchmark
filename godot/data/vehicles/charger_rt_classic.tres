@@ -62,4 +62,5 @@ rim_presets = Array[Dictionary]([{
 "id": "brushed_alloy",
 "name": "Brushed Alloy"
 }])
+supported_accessories = PackedStringArray("racing_stripes", "rear_louvers", "hood_pins", "front_splitter")
 ride_height_offset_m = 0.0

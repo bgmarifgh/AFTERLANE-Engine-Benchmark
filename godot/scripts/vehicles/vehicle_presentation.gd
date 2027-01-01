@@ -28,6 +28,18 @@ var _horn_active: bool = false
 var _horn_pulse_timer: float = 0.0
 var _drift_swing_smooth: float = 0.0
 var _look_ahead_smooth: float = 0.0
+var _last_wetness: float = 0.0
+
+# Phase 7: Customization, materials & optional GLB/GLTF rig
+var customization: VehicleCustomization
+var external_rig: VehicleModelLoader.ModelRig
+var _rim_mat_override: StandardMaterial3D
+var _plate_mat_override: StandardMaterial3D
+var _halo_mat_ref: StandardMaterial3D
+var _stripe_meshes: Array[Node3D] = []
+var _accessory_nodes: Dictionary = {} # acc_id -> Array[Node3D]
+var _last_plate_key: String = ""
+
 # Reusable camera anchor dictionary (zero per-frame allocations)
 var _cam_anchor: Dictionary = {
 	"pos": Vector3.ZERO,
@@ -43,26 +55,251 @@ func bind_car(car_node: Node3D, defn: VehicleDefinition, allow_spotlights: bool 
 	_allow_spotlights = allow_spotlights
 	_drift_swing_smooth = 0.0
 	_look_ahead_smooth = 0.0
-	_enhance_charger_materials()
+	_last_wetness = 0.0
+	_last_plate_key = ""
+	_stripe_meshes.clear()
+	_accessory_nodes.clear()
+	_rim_mat_override = null
+	_plate_mat_override = null
+	_halo_mat_ref = null
+
+	if external_rig != null and external_rig.root != null and is_instance_valid(external_rig.root):
+		external_rig.root.queue_free()
+	external_rig = null
+
+	var vid: String = defn.vehicle_id if defn != null else VehicleRegistry.DEFAULT_VEHICLE_ID
+	customization = VehicleCustomization.load_for_vehicle(vid)
+
+	_prepare_visual_hooks()
+	_apply_customization_now()
 	_ensure_horn_audio()
 
-func _enhance_charger_materials() -> void:
-	# Subtle polish on the real 1970 Charger R/T materials for crisp gl_compatibility daylight reflections.
-	# Zero modification to geometry, wheels, suspension, lights, or DrivableCar physics.
+func _prepare_visual_hooks() -> void:
+	# If a VehicleDefinition specifies a verified external GLB/GLTF/TSCN model, mount it
+	# through VehicleModelLoader while keeping the procedural car untouched when empty.
+	if definition != null and definition.has_external_visual_model() and _car_node != null:
+		external_rig = VehicleModelLoader.load_model_for_definition(definition)
+		if external_rig != null and external_rig.is_valid():
+			if _car != null and _car._chassis_pivot != null:
+				_car._chassis_pivot.visible = false
+				for w in _car._wheel_pivots:
+					if w != null:
+						w.visible = false
+			_car_node.add_child(external_rig.root)
+
 	if _car == null:
 		return
-	if _car._body_mat != null:
-		_car._body_mat.roughness = 0.14
-		_car._body_mat.metallic = 0.78
-		_car._body_mat.clearcoat_enabled = true
-		_car._body_mat.clearcoat = 1.0
-		_car._body_mat.clearcoat_roughness = 0.05
-	if _car._chrome_mat != null:
-		_car._chrome_mat.roughness = 0.09
-		_car._chrome_mat.metallic = 0.98
-	if _car._glass_mat != null:
-		_car._glass_mat.roughness = 0.08
-		_car._glass_mat.metallic = 0.28
+
+	# Non-destructive discovery of Charger rim, plate, stripe, and halo materials on existing hierarchy.
+	_rim_mat_override = StandardMaterial3D.new()
+	_plate_mat_override = VehicleMaterialLibrary.make_plate_material(customization.plate_text, customization.plate_theme_id)
+
+	if _car._headlight_halo_l != null and _car._headlight_halo_l.material_override is StandardMaterial3D:
+		_halo_mat_ref = _car._headlight_halo_l.material_override as StandardMaterial3D
+
+	# Discover wheel rim / spoke / hub meshes inside _car._wheel_spin_nodes (preserve tire & lug nut visuals)
+	for spin_node in _car._wheel_spin_nodes:
+		if spin_node == null:
+			continue
+		for child in spin_node.get_children():
+			if child is MeshInstance3D:
+				var mi := child as MeshInstance3D
+				if mi.material_override == _car._chrome_mat:
+					# Deep-dish rim, hub cap, and 5-spoke star share chrome material; override onto shared rim material
+					# (exclude tiny wheel fastener batch at mesh visibility_range_end == 26.0 so lug nuts stay chrome!)
+					if mi.visibility_range_end <= 0.1:
+						mi.material_override = _rim_mat_override
+
+	# Discover front/rear license plate boxes & racing stripe meshes inside _chassis_pivot
+	if _car._chassis_pivot != null:
+		_scan_charger_chassis(_car._chassis_pivot)
+		_build_visual_accessories(_car._chassis_pivot)
+
+func _scan_charger_chassis(root: Node3D) -> void:
+	for child in root.get_children():
+		if child is MeshInstance3D:
+			var mi := child as MeshInstance3D
+			# Racing stripes on chassis and hood
+			if mi.material_override == _car._stripe_mat:
+				_stripe_meshes.append(mi)
+			# License plate meshes sit at z ~ -2.36 (front) and z ~ +2.412 (rear) with box size ~0.36x0.14x0.025
+			elif mi.mesh is BoxMesh:
+				var bm := mi.mesh as BoxMesh
+				var sz: Vector3 = bm.size
+				if absf(sz.x - 0.36) < 0.04 and absf(sz.y - 0.14) < 0.02 and sz.z < 0.04:
+					mi.material_override = _plate_mat_override
+		elif child == _car._hood_pivot and _car._hood_pivot != null:
+			for hchild in _car._hood_pivot.get_children():
+				if hchild is MeshInstance3D and (hchild as MeshInstance3D).material_override == _car._stripe_mat:
+					_stripe_meshes.append(hchild as MeshInstance3D)
+	if not _stripe_meshes.is_empty():
+		_accessory_nodes["racing_stripes"] = _stripe_meshes
+
+func _build_visual_accessories(chassis: Node3D) -> void:
+	# Guard against duplicating accessories if bind_car() is called again
+	if chassis.has_node("Phase7Accessories"):
+		var old: Node = chassis.get_node("Phase7Accessories")
+		chassis.remove_child(old)
+		old.queue_free()
+
+	var acc_root := Node3D.new()
+	acc_root.name = "Phase7Accessories"
+	chassis.add_child(acc_root)
+
+	var matte_blk: StandardMaterial3D = VehicleMaterialLibrary.make_accessory_material(Color(0.055, 0.058, 0.064), 0.58, 0.22)
+	var satin_blk: StandardMaterial3D = VehicleMaterialLibrary.make_accessory_material(Color(0.075, 0.080, 0.088), 0.42, 0.36)
+	var pin_chrome: StandardMaterial3D = VehicleMaterialLibrary.make_accessory_material(Color(0.88, 0.90, 0.94), 0.12, 0.96)
+
+	# 1. Rear fastback window louvers (lightweight 5-slat assembly, zero shadow casting)
+	var louver_root := Node3D.new()
+	louver_root.name = "RearWindowLouvers"
+	for i in range(5):
+		var slat := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(1.16 - float(i) * 0.03, 0.016, 0.11)
+		slat.mesh = bm
+		slat.material_override = matte_blk
+		slat.position = Vector3(0.0, 1.32 - float(i) * 0.082, 0.72 + float(i) * 0.20)
+		slat.rotation_degrees = Vector3(-16.0, 0.0, 0.0)
+		slat.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		slat.visibility_range_end = 52.0
+		louver_root.add_child(slat)
+	acc_root.add_child(louver_root)
+	_accessory_nodes["rear_louvers"] = [louver_root]
+
+	# 2. Classic chrome hood pins (attached to hood pivot when available so they open WITH the hood!)
+	var pin_parent: Node3D = _car._hood_pivot if _car._hood_pivot != null else acc_root
+	if pin_parent.has_node("Phase7HoodPins"):
+		var old_p: Node = pin_parent.get_node("Phase7HoodPins")
+		pin_parent.remove_child(old_p)
+		old_p.queue_free()
+	var pins_root := Node3D.new()
+	pins_root.name = "Phase7HoodPins"
+	var pin_local_y: float = 0.008 if _car._hood_pivot != null else 0.855
+	var pin_local_z: float = -1.16 if _car._hood_pivot != null else -2.04
+	for sx in [-0.56, 0.56]:
+		var plate := MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 0.042
+		pm.bottom_radius = 0.042
+		pm.height = 0.008
+		pm.radial_segments = 10
+		plate.mesh = pm
+		plate.material_override = pin_chrome
+		plate.position = Vector3(sx, pin_local_y, pin_local_z)
+		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		plate.visibility_range_end = 30.0
+		pins_root.add_child(plate)
+		var ring := MeshInstance3D.new()
+		var rm := TorusMesh.new()
+		rm.inner_radius = 0.014
+		rm.outer_radius = 0.022
+		rm.rings = 8
+		rm.ring_segments = 6
+		ring.mesh = rm
+		ring.material_override = pin_chrome
+		ring.position = Vector3(sx, pin_local_y + 0.016, pin_local_z)
+		ring.rotation_degrees = Vector3(0.0, 0.0, 22.0 * signf(sx))
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.visibility_range_end = 26.0
+		pins_root.add_child(ring)
+	pin_parent.add_child(pins_root)
+	_accessory_nodes["hood_pins"] = [pins_root]
+
+	# 3. Front lower chin splitter lip extension
+	var splitter_root := Node3D.new()
+	splitter_root.name = "FrontSplitterLip"
+	var sp_mesh := MeshInstance3D.new()
+	var sp_bm := BoxMesh.new()
+	sp_bm.size = Vector3(1.76, 0.032, 0.24)
+	sp_mesh.mesh = sp_bm
+	sp_mesh.material_override = satin_blk
+	sp_mesh.position = Vector3(0.0, 0.195, -2.36)
+	sp_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sp_mesh.visibility_range_end = 56.0
+	splitter_root.add_child(sp_mesh)
+	for sx in [-0.46, 0.46]:
+		var rod := MeshInstance3D.new()
+		var rcm := CylinderMesh.new()
+		rcm.top_radius = 0.008
+		rcm.bottom_radius = 0.008
+		rcm.height = 0.16
+		rcm.radial_segments = 6
+		rod.mesh = rcm
+		rod.material_override = pin_chrome
+		rod.position = Vector3(sx, 0.28, -2.42)
+		rod.rotation_degrees = Vector3(-16.0, 0.0, 0.0)
+		rod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rod.visibility_range_end = 30.0
+		splitter_root.add_child(rod)
+	acc_root.add_child(splitter_root)
+	_accessory_nodes["front_splitter"] = [splitter_root]
+
+func apply_customization(cfg: VehicleCustomization) -> void:
+	if cfg == null:
+		return
+	customization = cfg.clone()
+	customization.sanitize()
+	_apply_customization_now()
+
+func _apply_customization_now() -> void:
+	if customization == null:
+		return
+	var paint_preset: Dictionary = customization.get_paint_preset(definition)
+	var base_col: Color = paint_preset.get("color", Color(0.055, 0.058, 0.065)) as Color
+	var metallic: float = float(paint_preset.get("metallic", 0.78))
+	var rough: float = float(paint_preset.get("roughness", 0.14))
+
+	if _car != null:
+		VehicleMaterialLibrary.apply_paint(_car._body_mat, base_col, metallic, rough, _last_wetness)
+		VehicleMaterialLibrary.apply_glass_tint(_car._glass_mat, customization.window_tint_id, _last_wetness)
+		VehicleMaterialLibrary.apply_rim_finish(_rim_mat_override, customization.rim_color_id, customization.wheel_style_id)
+		VehicleMaterialLibrary.apply_headlight_style(
+			_car._headlight_lens_mat,
+			_car._headlight_l,
+			_car._headlight_r,
+			_halo_mat_ref,
+			customization.headlight_style_id
+		)
+		if _car._chrome_mat != null:
+			_car._chrome_mat.roughness = 0.09
+			_car._chrome_mat.metallic = 0.98
+		# Rebuild dynamic plate texture ONLY when text or theme actually changes
+		var plate_key: String = "%s|%s" % [customization.plate_text, customization.plate_theme_id]
+		if plate_key != _last_plate_key and _plate_mat_override != null:
+			_last_plate_key = plate_key
+			VehicleMaterialLibrary.update_plate_material(_plate_mat_override, customization.plate_text, customization.plate_theme_id)
+
+	# Toggle supported procedural Charger visual accessories
+	for acc_id in _accessory_nodes.keys():
+		var on: bool = customization.is_accessory_enabled(str(acc_id))
+		var nodes: Array = _accessory_nodes[acc_id] as Array
+		for n in nodes:
+			if n is Node3D and is_instance_valid(n):
+				(n as Node3D).visible = on
+
+	# Mirror visual customization onto any mounted external GLB/GLTF rig
+	if external_rig != null and external_rig.is_valid():
+		for bmi in external_rig.body_meshes:
+			if bmi.material_override is StandardMaterial3D:
+				VehicleMaterialLibrary.apply_paint(bmi.material_override as StandardMaterial3D, base_col, metallic, rough, _last_wetness)
+		for gmi in external_rig.glass_meshes:
+			if gmi.material_override is StandardMaterial3D:
+				VehicleMaterialLibrary.apply_glass_tint(gmi.material_override as StandardMaterial3D, customization.window_tint_id, _last_wetness)
+		for rmi in external_rig.rim_meshes:
+			rmi.material_override = _rim_mat_override
+		for pmi in external_rig.plate_meshes:
+			pmi.material_override = _plate_mat_override
+		for acc_key in external_rig.accessory_nodes.keys():
+			var acc_on: bool = customization.is_accessory_enabled(str(acc_key))
+			for an in (external_rig.accessory_nodes[acc_key] as Array):
+				if an is Node3D and is_instance_valid(an):
+					(an as Node3D).visible = acc_on
+
+func get_visual_pipeline_label() -> String:
+	if external_rig != null and external_rig.is_valid():
+		return "GLB/GLTF (%s)" % external_rig.source_path.get_file()
+	return "Procedural 1970 Charger R/T"
 
 func get_car_node() -> Node3D:
 	return _car_node
@@ -77,6 +314,8 @@ func is_visual_ready() -> bool:
 	return _car_node != null
 
 func get_mesh_count() -> int:
+	if external_rig != null and external_rig.is_valid():
+		return external_rig.mesh_count
 	if _car != null:
 		return _car.get_mesh_count()
 	return 0
@@ -84,6 +323,9 @@ func get_mesh_count() -> int:
 func apply_visual_state(state: VehicleVisualState, drive_transform_externally: bool = false) -> void:
 	if state == null or _car_node == null:
 		return
+	if external_rig != null and external_rig.is_valid():
+		VehicleModelLoader.apply_wheel_state(external_rig, state.steer_angle_rad, state.wheel_rotation_rad, state.wheel_susp_offsets)
+		VehicleModelLoader.apply_steering_wheel(external_rig, state.steer_angle_rad)
 	# When wrapping a live local DrivableCar, step_physics() already updates internal
 	# suspension, wheels, lights, and brake/reverse glow directly. Only drive node transforms
 	# here for future remote/replay vehicle interpolation.
@@ -107,6 +349,9 @@ func step_presentation(delta: float) -> void:
 		_horn_pulse_timer = maxf(0.0, _horn_pulse_timer - delta)
 		if _horn_pulse_timer <= 0.0 and not _horn_active:
 			_stop_horn()
+	if external_rig != null and external_rig.is_valid() and _car != null:
+		VehicleModelLoader.apply_wheel_state(external_rig, _car.steer_angle, _car.wheel_spin, _car._susp_offsets)
+		VehicleModelLoader.apply_steering_wheel(external_rig, _car.steer_angle)
 
 func toggle_headlights() -> bool:
 	if _car == null:
@@ -149,8 +394,22 @@ func apply_quality(allow_spotlights: bool, effects_enabled: bool) -> void:
 		_car.set_effects_enabled(effects_enabled)
 
 func apply_weather(wetness: float, rain_intensity: float) -> void:
+	_last_wetness = clampf(wetness, 0.0, 1.0)
 	if _car != null:
 		_car.apply_weather(wetness, rain_intensity)
+		# Re-apply customized paint & glass tint so DrivableCar's internal jet-black wetness
+		# calculation never wipes out the player's selected paint color or window tint.
+		if customization != null:
+			var paint_preset: Dictionary = customization.get_paint_preset(definition)
+			var base_col: Color = paint_preset.get("color", Color(0.055, 0.058, 0.065)) as Color
+			VehicleMaterialLibrary.apply_paint(
+				_car._body_mat,
+				base_col,
+				float(paint_preset.get("metallic", 0.78)),
+				float(paint_preset.get("roughness", 0.14)),
+				_last_wetness
+			)
+			VehicleMaterialLibrary.apply_glass_tint(_car._glass_mat, customization.window_tint_id, _last_wetness)
 
 func set_day_factor(day_factor: float) -> void:
 	if _car != null:

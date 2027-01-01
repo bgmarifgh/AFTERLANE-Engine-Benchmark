@@ -1,26 +1,27 @@
 extends Node3D
 
-## AFTERLANE — Development Car Lab (Isolated 3D Vehicle Inspection Scene)
-## Launch independently via Godot Editor (F6 on res://scenes/development/car_lab/car_preview.tscn)
-## or CLI: godot --path godot res://scenes/development/car_lab/car_preview.tscn
+## AFTERLANE Phase 7 — Touch-Ready 3D Garage & Car Lab
+## Launch standalone via F6 on res://scenes/development/car_lab/car_preview.tscn
+## or directly from the in-game Racing HUD Settings Drawer -> GARAGE button.
 ##
-## IMPORTANT ISOLATION RULES:
-## - No global class_name declared (zero collision risk with production scripts).
-## - Production drivable_car.gd, main.gd, HUD, minimap, and project.godot are untouched.
-## - Primary target loads the supplied charger_procedural_v2.zip script from:
-##     res://scripts/development/car_lab/charger_v2_drivable_car.gd
-## - If that source script is not present yet, NO fake replacement car is spawned.
-##   Use the explicit "Load Prod Ref" button ONLY when you want to compare against
-##   the current production res://scripts/drivable_car.gd.
+## Features:
+## - Real 3D preview of charger_rt_classic (or verified external GLB/GLTF via VehicleModelLoader)
+## - Full persistent customization saved to user://afterlane_vehicle_customization.json
+##   (paint, wheel style, rim finish, window tint, headlight style, license plate, accessories)
+## - Preserves Car Lab inspection tools (Load V2, Prod Ref, diagnostics, hood/lights, spin, lighting)
+## - Android-safe _input() touch orbit & pinch-zoom (ignores DEVICE_ID_EMULATION, handles ev.canceled)
+## - Mobile-safe gl_compatibility studio lighting with UPDATE_ONCE ReflectionProbe
+## - Zero global class_name (prevents any collision with production scripts).
 
 const SOURCE_CAR_SCRIPT_PATH: String = "res://scripts/development/car_lab/charger_v2_drivable_car.gd"
 const SOURCE_README_PATH: String = "res://scripts/development/car_lab/README.txt"
 const PROD_REF_SCRIPT_PATH: String = "res://scripts/drivable_car.gd"
+const RACING_MAIN_SCENE_PATH: String = "res://scenes/racing/racing_main.tscn"
 
 const LIGHTING_PRESETS: Array[String] = [
+	"Emerald Studio",
 	"Studio Bright",
 	"Warm Sunset",
-	"Dramatic Rim",
 	"Night Inspect"
 ]
 
@@ -28,40 +29,45 @@ const LIGHTING_PRESETS: Array[String] = [
 var _cam_pivot: Node3D
 var _camera: Camera3D
 var _cam_yaw: float = deg_to_rad(38.0)
-var _cam_pitch: float = deg_to_rad(18.0)
-var _cam_dist: float = 6.2
+var _cam_pitch: float = deg_to_rad(15.0)
+var _cam_dist: float = 5.9
 var _cam_pan: Vector3 = Vector3(0.0, 0.72, 0.0)
 var _target_yaw: float = deg_to_rad(38.0)
-var _target_pitch: float = deg_to_rad(18.0)
-var _target_dist: float = 6.2
+var _target_pitch: float = deg_to_rad(15.0)
+var _target_dist: float = 5.9
 var _target_pan: Vector3 = Vector3(0.0, 0.72, 0.0)
-var _auto_rotate: bool = false
+var _auto_rotate: bool = true
 
-# Pointer / touch input state
+# Pointer / Android touch input state
 var _orbit_dragging: bool = false
 var _pan_dragging: bool = false
 var _active_touches: Dictionary = {}
 var _prev_pinch_dist: float = 0.0
 var _prev_pinch_mid: Vector2 = Vector2.ZERO
 
-# Studio nodes
+# Studio environment nodes
 var _world_env: WorldEnvironment
 var _env: Environment
 var _sky_mat: ProceduralSkyMaterial
 var _key_light: DirectionalLight3D
 var _fill_light: DirectionalLight3D
 var _rim_light: DirectionalLight3D
+var _reflection_probe: ReflectionProbe
 var _floor_mesh: MeshInstance3D
 var _floor_mat: ShaderMaterial
 var _light_preset_idx: int = 0
 
-# Loaded car nodes & state
+# Loaded vehicle & Garage state
+var _registry: VehicleRegistry
+var _active_def: VehicleDefinition
+var _presentation: VehiclePresentation
+var _customization: VehicleCustomization
 var _car_holder: Node3D
 var _car_instance: Node3D
 var _active_source_path: String = ""
 var _active_source_label: String = "NONE"
 var _hood_supported: bool = false
-var _hood_mode: String = "none" # method_toggle | method_bool | pivot | none
+var _hood_mode: String = "none"
 var _hood_open_state: bool = false
 var _hood_pivot_ref: Node3D
 var _hood_tween: Tween
@@ -75,47 +81,75 @@ var _last_diag: Dictionary = {}
 var _ui_layer: CanvasLayer
 var _ui_visible: bool = true
 var _panel_root: Control
+var _info_panel: PanelContainer
+var _garage_panel: PanelContainer
+var _cam_bar: PanelContainer
+var _blocking_controls: Array[Control] = []
+
 var _status_label: Label
+var _spec_label: Label
 var _diag_label: RichTextLabel
 var _missing_banner: PanelContainer
 var _missing_banner_label: Label
+var _toast_panel: PanelContainer
+var _toast_label: Label
+var _toast_timer: float = 0.0
+
 var _btn_hood: Button
 var _btn_headlights: Button
 var _btn_light_preset: Button
 var _btn_turntable: Button
-var _btn_load_v2: Button
-var _btn_load_prod: Button
 var _btn_toggle_ui: Button
-var _preset_badge: Label
+var _btn_tab_garage: Button
+var _btn_tab_lab: Button
+var _garage_scroll: ScrollContainer
+var _lab_box: VBoxContainer
+var _plate_input: LineEdit
+var _paint_buttons: Dictionary = {}
+var _wheel_buttons: Dictionary = {}
+var _rim_buttons: Dictionary = {}
+var _tint_buttons: Dictionary = {}
+var _hl_buttons: Dictionary = {}
+var _plate_theme_buttons: Dictionary = {}
+var _acc_buttons: Dictionary = {}
+var _active_tab: String = "garage" # garage | lab
 
 func _ready() -> void:
+	_registry = VehicleRegistry.new()
+	_registry.load_default_catalog()
+	_active_def = _registry.get_default_vehicle()
+	var vid: String = _active_def.vehicle_id if _active_def != null else VehicleRegistry.DEFAULT_VEHICLE_ID
+	_customization = VehicleCustomization.load_for_vehicle(vid)
+
 	_build_studio_environment()
 	_build_camera_rig()
 	_car_holder = Node3D.new()
 	_car_holder.name = "CarHolder"
 	add_child(_car_holder)
+
 	_build_hud()
 	_apply_lighting_preset(0)
-	_load_vehicle_from_path(SOURCE_CAR_SCRIPT_PATH, "CHARGER V2 SOURCE", false)
+	_load_garage_vehicle(_active_def)
 
 func _build_studio_environment() -> void:
 	_sky_mat = ProceduralSkyMaterial.new()
-	_sky_mat.sky_top_color = Color(0.76, 0.79, 0.83)
-	_sky_mat.sky_horizon_color = Color(0.86, 0.87, 0.89)
-	_sky_mat.ground_horizon_color = Color(0.78, 0.79, 0.81)
-	_sky_mat.ground_bottom_color = Color(0.46, 0.48, 0.51)
-	_sky_mat.sun_angle_max = 22.0
+	_sky_mat.sky_top_color = Color(0.08, 0.16, 0.12)
+	_sky_mat.sky_horizon_color = Color(0.20, 0.30, 0.25)
+	_sky_mat.ground_horizon_color = Color(0.12, 0.16, 0.14)
+	_sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.06)
+	_sky_mat.sun_angle_max = 20.0
 
 	var sky := Sky.new()
 	sky.sky_material = _sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_32
 
 	_env = Environment.new()
 	_env.background_mode = Environment.BG_SKY
 	_env.sky = sky
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	_env.ambient_light_energy = 0.65
+	_env.ambient_light_energy = 0.70
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	_env.tonemap_exposure = 1.05
+	_env.tonemap_exposure = 1.08
 	_env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	_env.fog_enabled = false
 
@@ -124,46 +158,53 @@ func _build_studio_environment() -> void:
 	_world_env.environment = _env
 	add_child(_world_env)
 
-	# 3-point neutral studio lighting rig
+	# 3-point automotive showroom lighting rig (gl_compatibility safe)
 	_key_light = DirectionalLight3D.new()
 	_key_light.name = "KeyLight"
-	_key_light.rotation_degrees = Vector3(-42.0, 36.0, 0.0)
+	_key_light.rotation_degrees = Vector3(-40.0, 38.0, 0.0)
 	_key_light.light_color = Color(1.0, 0.98, 0.95)
-	_key_light.light_energy = 1.35
+	_key_light.light_energy = 1.45
 	_key_light.shadow_enabled = true
 	_key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	_key_light.directional_shadow_max_distance = 24.0
+	_key_light.directional_shadow_max_distance = 18.0
 	add_child(_key_light)
 
 	_fill_light = DirectionalLight3D.new()
 	_fill_light.name = "FillLight"
-	_fill_light.rotation_degrees = Vector3(-28.0, -135.0, 0.0)
-	_fill_light.light_color = Color(0.84, 0.90, 1.0)
-	_fill_light.light_energy = 0.55
+	_fill_light.rotation_degrees = Vector3(-24.0, -135.0, 0.0)
+	_fill_light.light_color = Color(0.76, 0.92, 0.86)
+	_fill_light.light_energy = 0.62
 	_fill_light.shadow_enabled = false
 	add_child(_fill_light)
 
 	_rim_light = DirectionalLight3D.new()
 	_rim_light.name = "RimLight"
-	_rim_light.rotation_degrees = Vector3(-22.0, 162.0, 0.0)
-	_rim_light.light_color = Color(0.95, 0.97, 1.0)
-	_rim_light.light_energy = 0.72
+	_rim_light.rotation_degrees = Vector3(-20.0, 158.0, 0.0)
+	_rim_light.light_color = Color(0.88, 1.0, 0.94)
+	_rim_light.light_energy = 0.88
 	_rim_light.shadow_enabled = false
 	add_child(_rim_light)
 
-	# Neutral ground plane with pure-math studio meter grid (0 texture samplers, ES 3.0 safe)
+	# Controlled UPDATE_ONCE ReflectionProbe for crisp automotive clearcoat without per-frame mobile cost
+	_reflection_probe = ReflectionProbe.new()
+	_reflection_probe.name = "GarageReflectionProbe"
+	_reflection_probe.position = Vector3(0.0, 1.4, 0.0)
+	_reflection_probe.size = Vector3(14.0, 7.0, 14.0)
+	_reflection_probe.box_projection = false
+	_reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	_reflection_probe.intensity = 0.90
+	_reflection_probe.max_distance = 24.0
+	add_child(_reflection_probe)
+
+	# Showroom turntable floor shader (0 texture samplers, ES 3.0 safe)
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(80.0, 80.0)
-	plane.subdivide_width = 1
-	plane.subdivide_depth = 1
+	plane.size = Vector2(72.0, 72.0)
 
 	var sh := Shader.new()
 	sh.code = """shader_type spatial;
-uniform vec4 base_color : source_color = vec4(0.36, 0.37, 0.39, 1.0);
-uniform vec4 minor_line : source_color = vec4(0.43, 0.44, 0.47, 1.0);
-uniform vec4 major_line : source_color = vec4(0.55, 0.58, 0.62, 1.0);
-uniform vec4 axis_x_col : source_color = vec4(0.75, 0.34, 0.32, 1.0);
-uniform vec4 axis_z_col : source_color = vec4(0.32, 0.52, 0.78, 1.0);
+uniform vec4 base_color : source_color = vec4(0.11, 0.14, 0.13, 1.0);
+uniform vec4 ring_color : source_color = vec4(0.22, 0.72, 0.42, 1.0);
+uniform vec4 grid_color : source_color = vec4(0.22, 0.28, 0.26, 1.0);
 varying vec3 world_pos;
 
 void vertex() {
@@ -177,19 +218,16 @@ float grid_line(float coord, float step_m, float width_m) {
 
 void fragment() {
 	float dist = length(world_pos.xz);
-	float fade = 1.0 - smoothstep(10.0, 36.0, dist);
-	float minor_g = max(grid_line(world_pos.x, 0.25, 0.012), grid_line(world_pos.z, 0.25, 0.012)) * 0.35;
-	float major_g = max(grid_line(world_pos.x, 1.0, 0.022), grid_line(world_pos.z, 1.0, 0.022)) * 0.72;
+	float fade = 1.0 - smoothstep(9.0, 32.0, dist);
+	float major_g = max(grid_line(world_pos.x, 1.0, 0.018), grid_line(world_pos.z, 1.0, 0.018)) * 0.55;
+	float ring1 = 1.0 - smoothstep(0.02, 0.055, abs(dist - 3.35));
+	float ring2 = (1.0 - smoothstep(0.015, 0.04, abs(dist - 3.65))) * 0.45;
 	vec3 col = base_color.rgb;
-	col = mix(col, minor_line.rgb, minor_g * fade);
-	col = mix(col, major_line.rgb, major_g * fade);
-	float ax_x = (1.0 - smoothstep(0.012, 0.028, abs(world_pos.z))) * fade * 0.85;
-	float ax_z = (1.0 - smoothstep(0.012, 0.028, abs(world_pos.x))) * fade * 0.85;
-	col = mix(col, axis_x_col.rgb, ax_x);
-	col = mix(col, axis_z_col.rgb, ax_z);
+	col = mix(col, grid_color.rgb, major_g * fade);
+	col = mix(col, ring_color.rgb, clamp(ring1 * 0.85 + ring2, 0.0, 1.0));
 	ALBEDO = col;
-	ROUGHNESS = 0.86;
-	METALLIC = 0.02;
+	ROUGHNESS = mix(0.68, 0.34, smoothstep(4.2, 0.0, dist));
+	METALLIC = 0.18;
 }
 """
 	_floor_mat = ShaderMaterial.new()
@@ -199,7 +237,6 @@ void fragment() {
 	_floor_mesh.name = "StudioGroundPlane"
 	_floor_mesh.mesh = plane
 	_floor_mesh.material_override = _floor_mat
-	_floor_mesh.position = Vector3.ZERO
 	_floor_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_floor_mesh)
 
@@ -212,7 +249,8 @@ func _build_camera_rig() -> void:
 	_camera.name = "PreviewCamera"
 	_camera.fov = 42.0
 	_camera.near = 0.08
-	_camera.far = 200.0
+	_camera.far = 180.0
+	_camera.current = true
 	_cam_pivot.add_child(_camera)
 	_apply_camera_transform()
 
@@ -225,139 +263,177 @@ func _apply_camera_transform() -> void:
 
 func _process(delta: float) -> void:
 	var dt: float = clampf(delta, 0.0, 0.1)
-	if _auto_rotate and not _orbit_dragging:
-		_target_yaw += dt * 0.34
-	var t: float = 1.0 - exp(-10.5 * dt)
+	if _toast_timer > 0.0:
+		_toast_timer -= dt
+		if _toast_timer <= 0.0 and _toast_panel != null:
+			_toast_panel.visible = false
+	if _auto_rotate and not _orbit_dragging and _active_touches.is_empty():
+		_target_yaw += dt * 0.24
+	var t: float = 1.0 - exp(-10.0 * dt)
 	_cam_yaw = lerpf(_cam_yaw, _target_yaw, t)
 	_cam_pitch = lerpf(_cam_pitch, _target_pitch, t)
 	_cam_dist = lerpf(_cam_dist, _target_dist, t)
 	_cam_pan = _cam_pan.lerp(_target_pan, t)
 	_apply_camera_transform()
 
+func _is_point_on_ui(pos: Vector2) -> bool:
+	if not _ui_visible:
+		return _btn_toggle_ui != null and _btn_toggle_ui.get_global_rect().has_point(pos)
+	for ctrl in _blocking_controls:
+		if ctrl != null and is_instance_valid(ctrl) and ctrl.is_visible_in_tree():
+			if ctrl.get_global_rect().has_point(pos):
+				return true
+	return false
+
+func _input(event: InputEvent) -> void:
+	# Android-reliable screen touch & drag routing (ignore synthesized mouse emulation).
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if st.canceled:
+			_active_touches.erase(st.index)
+			return
+		if st.pressed:
+			if not _is_point_on_ui(st.position):
+				_active_touches[st.index] = st.position
+				if _active_touches.size() == 2:
+					var pts: Array = _active_touches.values()
+					_prev_pinch_dist = (pts[0] as Vector2).distance_to(pts[1] as Vector2)
+					_prev_pinch_mid = ((pts[0] as Vector2) + (pts[1] as Vector2)) * 0.5
+		else:
+			_active_touches.erase(st.index)
+		return
+	if event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if sd.device == InputEvent.DEVICE_ID_EMULATION or not _active_touches.has(sd.index):
+			return
+		_active_touches[sd.index] = sd.position
+		if _active_touches.size() == 1:
+			_auto_rotate = false
+			_sync_turntable_button()
+			_target_yaw -= sd.relative.x * 0.0082
+			_target_pitch = clampf(_target_pitch + sd.relative.y * 0.0068, deg_to_rad(-2.0), deg_to_rad(84.0))
+		elif _active_touches.size() >= 2:
+			var pts2: Array = _active_touches.values()
+			var p0: Vector2 = pts2[0]
+			var p1: Vector2 = pts2[1]
+			var d: float = p0.distance_to(p1)
+			var mid: Vector2 = (p0 + p1) * 0.5
+			if _prev_pinch_dist > 2.0:
+				_zoom_by((_prev_pinch_dist - d) * 0.016)
+				_pan_by_screen_delta(mid - _prev_pinch_mid)
+			_prev_pinch_dist = d
+			_prev_pinch_mid = mid
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			_zoom_by(-0.65)
+			_zoom_by(-0.6)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			_zoom_by(0.65)
+			_zoom_by(0.6)
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed and mb.shift_pressed:
 				_pan_dragging = true
 				_orbit_dragging = false
 			else:
 				_orbit_dragging = mb.pressed
-				if not mb.pressed:
+				if mb.pressed:
+					_auto_rotate = false
+					_sync_turntable_button()
+				else:
 					_pan_dragging = false
 		elif mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_pan_dragging = mb.pressed
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if _orbit_dragging:
 			_target_yaw -= mm.relative.x * 0.0085
-			_target_pitch = clampf(_target_pitch + mm.relative.y * 0.0075, deg_to_rad(-2.0), deg_to_rad(86.0))
+			_target_pitch = clampf(_target_pitch + mm.relative.y * 0.0072, deg_to_rad(-2.0), deg_to_rad(84.0))
 		elif _pan_dragging:
 			_pan_by_screen_delta(mm.relative)
-	elif event is InputEventScreenTouch:
-		var st := event as InputEventScreenTouch
-		if st.pressed:
-			_active_touches[st.index] = st.position
-		else:
-			_active_touches.erase(st.index)
-		if _active_touches.size() == 2:
-			var pts: Array = _active_touches.values()
-			_prev_pinch_dist = (pts[0] as Vector2).distance_to(pts[1] as Vector2)
-			_prev_pinch_mid = ((pts[0] as Vector2) + (pts[1] as Vector2)) * 0.5
-	elif event is InputEventScreenDrag:
-		var sd := event as InputEventScreenDrag
-		_active_touches[sd.index] = sd.position
-		if _active_touches.size() == 1:
-			_target_yaw -= sd.relative.x * 0.0085
-			_target_pitch = clampf(_target_pitch + sd.relative.y * 0.0075, deg_to_rad(-2.0), deg_to_rad(86.0))
-		elif _active_touches.size() >= 2:
-			var pts: Array = _active_touches.values()
-			var p0: Vector2 = pts[0]
-			var p1: Vector2 = pts[1]
-			var d: float = p0.distance_to(p1)
-			var mid: Vector2 = (p0 + p1) * 0.5
-			if _prev_pinch_dist > 1.0:
-				_zoom_by((_prev_pinch_dist - d) * 0.018)
-				_pan_by_screen_delta(mid - _prev_pinch_mid)
-			_prev_pinch_dist = d
-			_prev_pinch_mid = mid
 	elif event is InputEventKey:
 		var ke := event as InputEventKey
-		if ke.pressed and not ke.echo:
+		if ke.pressed and not ke.echo and (_plate_input == null or not _plate_input.has_focus()):
 			_handle_shortcut(ke.keycode)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_active_touches.clear()
+		_orbit_dragging = false
+		_pan_dragging = false
 
 func _handle_shortcut(keycode: int) -> void:
 	match keycode:
 		KEY_1: _set_camera_preset("hero")
 		KEY_2: _set_camera_preset("front")
 		KEY_3: _set_camera_preset("rear")
-		KEY_4: _set_camera_preset("left")
-		KEY_5: _set_camera_preset("right")
+		KEY_4: _set_camera_preset("wheel")
+		KEY_5: _set_camera_preset("interior")
 		KEY_6: _set_camera_preset("top")
 		KEY_R: _set_camera_preset("hero")
 		KEY_H: _on_toggle_hood()
 		KEY_L: _on_toggle_headlights()
 		KEY_G: _on_cycle_lighting()
 		KEY_T: _on_toggle_turntable()
-		KEY_EQUAL, KEY_KP_ADD, KEY_PLUS: _zoom_by(-0.65)
-		KEY_MINUS, KEY_KP_SUBTRACT: _zoom_by(0.65)
+		KEY_EQUAL, KEY_KP_ADD, KEY_PLUS: _zoom_by(-0.6)
+		KEY_MINUS, KEY_KP_SUBTRACT: _zoom_by(0.6)
 		KEY_TAB, KEY_U: _on_toggle_ui()
 
 func _zoom_by(delta_dist: float) -> void:
-	_target_dist = clampf(_target_dist + delta_dist, 1.6, 18.0)
+	_target_dist = clampf(_target_dist + delta_dist, 1.3, 14.0)
 
 func _pan_by_screen_delta(rel: Vector2) -> void:
 	if _camera == null:
 		return
-	var scale_f: float = _target_dist * 0.00145
+	var scale_f: float = _target_dist * 0.0014
 	var right_v: Vector3 = _camera.global_transform.basis.x
 	var up_v: Vector3 = _camera.global_transform.basis.y
 	_target_pan -= right_v * rel.x * scale_f
 	_target_pan += up_v * rel.y * scale_f
-	_target_pan.y = clampf(_target_pan.y, 0.1, 4.5)
-	_target_pan.x = clampf(_target_pan.x, -5.0, 5.0)
-	_target_pan.z = clampf(_target_pan.z, -5.0, 5.0)
+	_target_pan.y = clampf(_target_pan.y, 0.15, 3.2)
+	_target_pan.x = clampf(_target_pan.x, -3.5, 3.5)
+	_target_pan.z = clampf(_target_pan.z, -3.5, 3.5)
 
 func _set_camera_preset(preset: String) -> void:
 	_auto_rotate = false
 	_sync_turntable_button()
-	var center_y: float = 0.72
-	if _last_diag.has("center_y"):
-		center_y = float(_last_diag["center_y"])
-	var span: float = 5.0
-	if _last_diag.has("length"):
-		span = maxf(3.6, float(_last_diag["length"]))
-	var base_dist: float = clampf(span * 1.25, 4.8, 9.5)
+	var center_y: float = float(_last_diag.get("center_y", 0.72))
+	var span: float = maxf(3.8, float(_last_diag.get("length", 4.9)))
+	var base_dist: float = clampf(span * 1.18, 4.8, 8.6)
 	_target_pan = Vector3(0.0, center_y, 0.0)
 	match preset:
 		"hero":
 			_target_yaw = deg_to_rad(38.0)
-			_target_pitch = deg_to_rad(18.0)
+			_target_pitch = deg_to_rad(15.0)
 			_target_dist = base_dist
 		"front":
 			_target_yaw = deg_to_rad(180.0)
-			_target_pitch = deg_to_rad(8.0)
-			_target_dist = base_dist * 0.92
+			_target_pitch = deg_to_rad(7.0)
+			_target_dist = base_dist * 0.88
 		"rear":
 			_target_yaw = 0.0
 			_target_pitch = deg_to_rad(10.0)
-			_target_dist = base_dist * 0.92
-		"left":
-			_target_yaw = deg_to_rad(-90.0)
-			_target_pitch = deg_to_rad(8.0)
-			_target_dist = base_dist * 1.02
-		"right":
-			_target_yaw = deg_to_rad(90.0)
-			_target_pitch = deg_to_rad(8.0)
-			_target_dist = base_dist * 1.02
+			_target_dist = base_dist * 0.88
+		"wheel":
+			_target_pan = Vector3(-0.88, 0.38, -1.42)
+			_target_yaw = deg_to_rad(-112.0)
+			_target_pitch = deg_to_rad(6.0)
+			_target_dist = 2.05
+		"interior":
+			_target_pan = Vector3(-0.28, 0.96, 0.08)
+			_target_yaw = deg_to_rad(-16.0)
+			_target_pitch = deg_to_rad(12.0)
+			_target_dist = 1.65
 		"top":
 			_target_yaw = 0.0
-			_target_pitch = deg_to_rad(84.0)
-			_target_dist = base_dist * 1.18
+			_target_pitch = deg_to_rad(82.0)
+			_target_dist = base_dist * 1.15
 
 func _clear_loaded_car() -> void:
 	if _hood_tween != null:
@@ -370,6 +446,9 @@ func _clear_loaded_car() -> void:
 	_headlights_supported = false
 	_headlights_argc = 0
 	_headlights_on_state = false
+	if _presentation != null:
+		_presentation.queue_free()
+		_presentation = null
 	if _car_instance != null:
 		if is_instance_valid(_car_instance):
 			_car_instance.queue_free()
@@ -379,6 +458,16 @@ func _clear_loaded_car() -> void:
 	_active_source_label = "NONE"
 	_last_missing_deps.clear()
 	_last_diag.clear()
+
+func _load_garage_vehicle(defn: VehicleDefinition) -> void:
+	_clear_loaded_car()
+	_active_def = defn
+	if defn == null:
+		_load_vehicle_from_path(PROD_REF_SCRIPT_PATH, "CHARGER R/T CLASSIC", true)
+		return
+	_customization = VehicleCustomization.load_for_vehicle(defn.vehicle_id)
+	var spath: String = defn.vehicle_script_path if not defn.vehicle_script_path.is_empty() else PROD_REF_SCRIPT_PATH
+	_load_vehicle_from_path(spath, defn.display_name.to_upper(), true)
 
 func _scan_script_dependencies(script_path: String) -> Array[String]:
 	var missing: Array[String] = []
@@ -391,82 +480,44 @@ func _scan_script_dependencies(script_path: String) -> Array[String]:
 		return missing
 	var src: String = fa.get_as_text()
 	fa.close()
-
-	# Check class_name collision with production DrivableCar when inspecting dev copy
 	if script_path != PROD_REF_SCRIPT_PATH:
 		var rx_cls := RegEx.new()
 		if rx_cls.compile("(?m)^\\s*class_name\\s+DrivableCar\\b") == OK and rx_cls.search(src) != null:
 			missing.append("Duplicate global class_name 'DrivableCar' (remove or rename in dev copy)")
-
-	# Check quoted res:// paths referenced via preload/load/etc.
-	var rx_res := RegEx.new()
-	if rx_res.compile("res://[A-Za-z0-9_./\\-]+") == OK:
-		var seen: Dictionary = {}
-		for m in rx_res.search_all(src):
-			var p: String = m.get_string()
-			if seen.has(p):
-				continue
-			seen[p] = true
-			if not ResourceLoader.exists(p) and not FileAccess.file_exists(p):
-				missing.append("Unresolved path: " + p)
-
-	# Check known global helper symbols used in AFTERLANE if script references them
-	var helper_map: Dictionary = {
-		"MuscleCarMesh": "res://scripts/muscle_car_mesh.gd",
-		"CarDetailBuilder": "res://scripts/car_detail_builder.gd",
-		"MicroGeometrySystem": "res://scripts/micro_geometry_system.gd",
-		"WorldLayout": "res://scripts/world_layout.gd",
-		"SectorManager": "res://scripts/sector_manager.gd",
-		"AudioManager": "res://scripts/audio_manager.gd",
-		"ObjectPool": "res://scripts/object_pool.gd"
-	}
-	for sym in helper_map.keys():
-		if src.find(str(sym)) != -1:
-			var hp: String = str(helper_map[sym])
-			if not ResourceLoader.exists(hp):
-				missing.append("Missing class " + str(sym) + " (" + hp + ")")
 	return missing
 
-func _load_vehicle_from_path(script_path: String, label: String, is_reference: bool) -> void:
+func _load_vehicle_from_path(script_path: String, label: String, is_garage_ref: bool) -> void:
 	_clear_loaded_car()
 	_active_source_path = script_path
 	_active_source_label = label
 
 	if not ResourceLoader.exists(script_path) and not FileAccess.file_exists(script_path):
 		_last_missing_deps.append("Missing source script: " + script_path)
-		if not is_reference and not FileAccess.file_exists(SOURCE_README_PATH):
-			_last_missing_deps.append("Missing source notes: " + SOURCE_README_PATH)
-		_update_missing_banner(true, is_reference)
+		_update_missing_banner(true, is_garage_ref)
 		_update_controls_state()
 		_render_diagnostics()
 		return
 
 	_last_missing_deps = _scan_script_dependencies(script_path)
-
-	# Refuse to load a dev copy that still declares duplicate class_name DrivableCar
-	var has_dup_class: bool = false
 	for d in _last_missing_deps:
 		if d.find("Duplicate global class_name") != -1:
-			has_dup_class = true
-			break
-	if has_dup_class:
-		_update_missing_banner(true, is_reference)
-		_update_controls_state()
-		_render_diagnostics()
-		return
+			_update_missing_banner(true, is_garage_ref)
+			_update_controls_state()
+			_render_diagnostics()
+			return
 
 	var res: Resource = load(script_path)
 	if res == null or not (res is GDScript):
-		_last_missing_deps.append("Failed to compile/load GDScript: " + script_path)
-		_update_missing_banner(true, is_reference)
+		_last_missing_deps.append("Failed to load GDScript: " + script_path)
+		_update_missing_banner(true, is_garage_ref)
 		_update_controls_state()
 		_render_diagnostics()
 		return
 
 	var gd := res as GDScript
 	if not gd.can_instantiate():
-		_last_missing_deps.append("Script has parse/compile errors or cannot instantiate: " + script_path)
-		_update_missing_banner(true, is_reference)
+		_last_missing_deps.append("Script cannot instantiate: " + script_path)
+		_update_missing_banner(true, is_garage_ref)
 		_update_controls_state()
 		_render_diagnostics()
 		return
@@ -475,8 +526,8 @@ func _load_vehicle_from_path(script_path: String, label: String, is_reference: b
 	if obj == null or not (obj is Node3D):
 		if obj != null:
 			obj.free()
-		_last_missing_deps.append("Source script root is not Node3D: " + script_path)
-		_update_missing_banner(true, is_reference)
+		_last_missing_deps.append("Script root is not Node3D: " + script_path)
+		_update_missing_banner(true, is_garage_ref)
 		_update_controls_state()
 		_render_diagnostics()
 		return
@@ -484,27 +535,39 @@ func _load_vehicle_from_path(script_path: String, label: String, is_reference: b
 	_car_instance = obj as Node3D
 	_car_instance.name = "LoadedVehicle"
 	_car_holder.add_child(_car_instance)
+	call_deferred("_post_load_inspect", is_garage_ref)
 
-	# Some scripts build geometry in _ready(); defer diagnostics one frame so all children exist
-	call_deferred("_post_load_inspect", is_reference)
-
-func _post_load_inspect(is_reference: bool) -> void:
+func _post_load_inspect(is_garage_ref: bool) -> void:
 	if _car_instance == null or not is_instance_valid(_car_instance):
 		return
-	# Try optional safe visual-only helpers if the car didn't populate in _ready()
-	if _collect_mesh_instances(_car_instance).is_empty():
-		if _car_instance.has_method("_build_visual_car"):
-			_car_instance.call("_build_visual_car")
-	# Avoid crashing physics/audio tied to WorldLayout when inspecting standalone
+	if _collect_mesh_instances(_car_instance).is_empty() and _car_instance.has_method("_build_visual_car"):
+		_car_instance.call("_build_visual_car")
 	_car_instance.set_physics_process(false)
+
+	# Bind VehiclePresentation so real customization & external GLB model pipeline work live!
+	if is_garage_ref and _active_def != null:
+		_presentation = VehiclePresentation.new()
+		_presentation.name = "GaragePresentation"
+		add_child(_presentation)
+		_presentation.bind_car(_car_instance, _active_def, true)
+		_presentation.apply_customization(_customization)
+
 	_detect_car_features()
 	_last_diag = _compute_model_diagnostics(_car_instance)
 	if _last_diag.has("min_y"):
 		_car_holder.position.y = -float(_last_diag["min_y"])
+	_refresh_reflection_probe()
 	_set_camera_preset("hero")
-	_update_missing_banner(false, is_reference)
+	_auto_rotate = true
+	_sync_turntable_button()
+	_update_missing_banner(false, is_garage_ref)
 	_update_controls_state()
+	_sync_garage_buttons()
 	_render_diagnostics()
+
+func _refresh_reflection_probe() -> void:
+	if _reflection_probe != null:
+		_reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 
 func _detect_car_features() -> void:
 	_hood_supported = false
@@ -514,15 +577,11 @@ func _detect_car_features() -> void:
 	_headlights_argc = 0
 	if _car_instance == null:
 		return
-
 	var method_argc: Dictionary = {}
 	for m in _car_instance.get_method_list():
 		if typeof(m) == TYPE_DICTIONARY:
 			var d: Dictionary = m
-			var mn: String = str(d.get("name", ""))
-			var args: Array = d.get("args", [])
-			method_argc[mn] = args.size()
-
+			method_argc[str(d.get("name", ""))] = (d.get("args", []) as Array).size()
 	if method_argc.has("toggle_hood"):
 		_hood_supported = true
 		_hood_mode = "method_toggle"
@@ -531,11 +590,10 @@ func _detect_car_features() -> void:
 		_hood_mode = "method_bool"
 	else:
 		var pivot := _find_node_by_name_fragment(_car_instance, "hood")
-		if pivot != null and pivot is Node3D:
+		if pivot is Node3D:
 			_hood_pivot_ref = pivot as Node3D
 			_hood_supported = true
 			_hood_mode = "pivot"
-
 	if method_argc.has("toggle_headlights"):
 		_headlights_supported = true
 		_headlights_argc = int(method_argc["toggle_headlights"])
@@ -557,102 +615,42 @@ func _collect_mesh_instances(root: Node) -> Array[MeshInstance3D]:
 	return out
 
 func _walk_meshes(node: Node, out: Array[MeshInstance3D]) -> void:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		if mi.mesh != null:
-			out.append(mi)
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		out.append(node as MeshInstance3D)
 	for child in node.get_children():
 		_walk_meshes(child, out)
-
-func _count_mesh_triangles(mesh: Mesh) -> int:
-	var tris: int = 0
-	if mesh is ArrayMesh:
-		var am := mesh as ArrayMesh
-		for s in range(am.get_surface_count()):
-			var arr: Array = am.surface_get_arrays(s)
-			if arr.size() <= Mesh.ARRAY_VERTEX:
-				continue
-			var verts = arr[Mesh.ARRAY_VERTEX]
-			if arr.size() > Mesh.ARRAY_INDEX and arr[Mesh.ARRAY_INDEX] is PackedInt32Array and (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() > 0:
-				tris += (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
-			elif verts is PackedVector3Array:
-				tris += (verts as PackedVector3Array).size() / 3
-	else:
-		var faces: PackedVector3Array = mesh.get_faces()
-		tris += faces.size() / 3
-	return tris
 
 func _compute_model_diagnostics(root: Node3D) -> Dictionary:
 	var meshes: Array[MeshInstance3D] = _collect_mesh_instances(root)
 	var total_tris: int = 0
 	var unique_mats: Dictionary = {}
-	var wheel_nodes: Array[String] = []
-	var all_wheel_seen: Dictionary = {}
-
 	var root_inv: Transform3D = root.global_transform.affine_inverse()
 	var has_aabb: bool = false
 	var combined := AABB()
-
-	_walk_wheel_nodes(root, wheel_nodes, all_wheel_seen)
-
 	for mi in meshes:
-		total_tris += _count_mesh_triangles(mi.mesh)
+		total_tris += VehicleModelLoader.count_mesh_triangles(mi.mesh)
 		if mi.material_override != null:
 			unique_mats[mi.material_override] = true
-		elif mi.mesh is ArrayMesh:
-			var am := mi.mesh as ArrayMesh
-			for s in range(am.get_surface_count()):
-				var sm: Material = mi.get_surface_override_material(s)
-				if sm == null:
-					sm = am.surface_get_material(s)
-				if sm != null:
-					unique_mats[sm] = true
-		elif mi.mesh is PrimitiveMesh:
-			var pm := mi.mesh as PrimitiveMesh
-			if pm.material != null:
-				unique_mats[pm.material] = true
-
-		# Exclude invisible emissive halo cones or disabled light cones from body dimensions
 		var nlow: String = str(mi.name).to_lower()
 		if not mi.visible or nlow.find("halo") != -1 or nlow.find("cone") != -1:
 			continue
-		var local_aabb: AABB = mi.mesh.get_aabb()
-		var rel_xf: Transform3D = root_inv * mi.global_transform
-		var transformed: AABB = _transform_aabb(local_aabb, rel_xf)
+		var taabb: AABB = _transform_aabb(mi.mesh.get_aabb(), root_inv * mi.global_transform)
 		if not has_aabb:
-			combined = transformed
+			combined = taabb
 			has_aabb = true
 		else:
-			combined = combined.merge(transformed)
-
-	var mat_summary: Dictionary = {}
-	for m in unique_mats.keys():
-		var mc: String = (m as Object).get_class()
-		mat_summary[mc] = int(mat_summary.get(mc, 0)) + 1
-
-	var size_v: Vector3 = combined.size if has_aabb else Vector3.ZERO
+			combined = combined.merge(taabb)
+	var sz: Vector3 = combined.size if has_aabb else Vector3.ZERO
 	return {
 		"mesh_count": meshes.size(),
 		"tri_count": total_tris,
 		"material_count": unique_mats.size(),
-		"material_classes": mat_summary,
-		"wheel_nodes": wheel_nodes,
-		"width": size_v.x,
-		"height": size_v.y,
-		"length": size_v.z,
+		"width": sz.x,
+		"height": sz.y,
+		"length": sz.z,
 		"min_y": combined.position.y if has_aabb else 0.0,
-		"max_y": combined.end.y if has_aabb else 0.0,
 		"center_y": (combined.position.y + combined.end.y) * 0.5 if has_aabb else 0.72
 	}
-
-func _walk_wheel_nodes(node: Node, out: Array[String], seen: Dictionary) -> void:
-	var nlow: String = str(node.name).to_lower()
-	var is_wheel: bool = nlow.find("wheel") != -1 or nlow.find("tire") != -1 or nlow.find("rim") != -1
-	if is_wheel and nlow.find("steering") == -1 and not seen.has(node.get_path()):
-		seen[node.get_path()] = true
-		out.append(str(node.name))
-	for child in node.get_children():
-		_walk_wheel_nodes(child, out, seen)
 
 func _transform_aabb(aabb: AABB, xf: Transform3D) -> AABB:
 	var p: Vector3 = aabb.position
@@ -674,29 +672,45 @@ func _transform_aabb(aabb: AABB, xf: Transform3D) -> AABB:
 
 func _apply_lighting_preset(idx: int) -> void:
 	_light_preset_idx = posmod(idx, LIGHTING_PRESETS.size())
-	var name_str: String = LIGHTING_PRESETS[_light_preset_idx]
 	match _light_preset_idx:
-		0: # Studio Bright
-			_sky_mat.sky_top_color = Color(0.76, 0.79, 0.83)
-			_sky_mat.sky_horizon_color = Color(0.86, 0.87, 0.89)
-			_sky_mat.ground_horizon_color = Color(0.78, 0.79, 0.81)
-			_sky_mat.ground_bottom_color = Color(0.46, 0.48, 0.51)
-			_env.ambient_light_energy = 0.65
-			_env.tonemap_exposure = 1.05
-			_key_light.rotation_degrees = Vector3(-42.0, 36.0, 0.0)
+		0: # Emerald Studio (AFTERLANE signature green-dominant garage)
+			_sky_mat.sky_top_color = Color(0.07, 0.16, 0.12)
+			_sky_mat.sky_horizon_color = Color(0.20, 0.34, 0.27)
+			_sky_mat.ground_horizon_color = Color(0.11, 0.16, 0.14)
+			_sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.06)
+			_env.ambient_light_energy = 0.72
+			_env.tonemap_exposure = 1.10
+			_key_light.rotation_degrees = Vector3(-40.0, 38.0, 0.0)
+			_key_light.light_color = Color(1.0, 0.98, 0.94)
+			_key_light.light_energy = 1.48
+			_fill_light.light_color = Color(0.76, 0.94, 0.86)
+			_fill_light.light_energy = 0.65
+			_rim_light.light_color = Color(0.84, 1.0, 0.92)
+			_rim_light.light_energy = 0.92
+			_floor_mat.set_shader_parameter("base_color", Color(0.10, 0.13, 0.12))
+			_floor_mat.set_shader_parameter("ring_color", Color(0.20, 0.76, 0.44))
+		1: # Studio Bright
+			_sky_mat.sky_top_color = Color(0.74, 0.79, 0.82)
+			_sky_mat.sky_horizon_color = Color(0.85, 0.88, 0.90)
+			_sky_mat.ground_horizon_color = Color(0.74, 0.78, 0.76)
+			_sky_mat.ground_bottom_color = Color(0.45, 0.48, 0.47)
+			_env.ambient_light_energy = 0.68
+			_env.tonemap_exposure = 1.04
+			_key_light.rotation_degrees = Vector3(-44.0, 34.0, 0.0)
 			_key_light.light_color = Color(1.0, 0.98, 0.95)
-			_key_light.light_energy = 1.35
-			_fill_light.light_color = Color(0.84, 0.90, 1.0)
-			_fill_light.light_energy = 0.55
-			_rim_light.light_color = Color(0.95, 0.97, 1.0)
+			_key_light.light_energy = 1.38
+			_fill_light.light_color = Color(0.84, 0.92, 0.98)
+			_fill_light.light_energy = 0.56
+			_rim_light.light_color = Color(0.94, 0.98, 1.0)
 			_rim_light.light_energy = 0.72
-			_floor_mat.set_shader_parameter("base_color", Color(0.36, 0.37, 0.39))
-		1: # Warm Sunset
-			_sky_mat.sky_top_color = Color(0.28, 0.34, 0.48)
-			_sky_mat.sky_horizon_color = Color(0.92, 0.62, 0.42)
-			_sky_mat.ground_horizon_color = Color(0.55, 0.38, 0.28)
-			_sky_mat.ground_bottom_color = Color(0.18, 0.16, 0.16)
-			_env.ambient_light_energy = 0.50
+			_floor_mat.set_shader_parameter("base_color", Color(0.32, 0.35, 0.34))
+			_floor_mat.set_shader_parameter("ring_color", Color(0.16, 0.62, 0.34))
+		2: # Warm Sunset
+			_sky_mat.sky_top_color = Color(0.26, 0.32, 0.46)
+			_sky_mat.sky_horizon_color = Color(0.92, 0.60, 0.38)
+			_sky_mat.ground_horizon_color = Color(0.50, 0.34, 0.26)
+			_sky_mat.ground_bottom_color = Color(0.16, 0.14, 0.14)
+			_env.ambient_light_energy = 0.52
 			_env.tonemap_exposure = 1.08
 			_key_light.rotation_degrees = Vector3(-16.0, 62.0, 0.0)
 			_key_light.light_color = Color(1.0, 0.72, 0.46)
@@ -705,42 +719,30 @@ func _apply_lighting_preset(idx: int) -> void:
 			_fill_light.light_energy = 0.42
 			_rim_light.light_color = Color(1.0, 0.84, 0.66)
 			_rim_light.light_energy = 0.85
-			_floor_mat.set_shader_parameter("base_color", Color(0.28, 0.26, 0.25))
-		2: # Dramatic Rim
-			_sky_mat.sky_top_color = Color(0.08, 0.09, 0.11)
-			_sky_mat.sky_horizon_color = Color(0.17, 0.19, 0.22)
-			_sky_mat.ground_horizon_color = Color(0.10, 0.11, 0.13)
-			_sky_mat.ground_bottom_color = Color(0.04, 0.04, 0.05)
-			_env.ambient_light_energy = 0.32
-			_env.tonemap_exposure = 1.12
-			_key_light.rotation_degrees = Vector3(-34.0, 48.0, 0.0)
-			_key_light.light_color = Color(0.98, 0.98, 1.0)
-			_key_light.light_energy = 1.20
-			_fill_light.light_color = Color(0.45, 0.56, 0.72)
-			_fill_light.light_energy = 0.25
-			_rim_light.light_color = Color(0.90, 0.95, 1.0)
-			_rim_light.light_energy = 1.65
-			_floor_mat.set_shader_parameter("base_color", Color(0.14, 0.15, 0.17))
+			_floor_mat.set_shader_parameter("base_color", Color(0.20, 0.18, 0.17))
+			_floor_mat.set_shader_parameter("ring_color", Color(0.92, 0.62, 0.28))
 		3: # Night Inspect
-			_sky_mat.sky_top_color = Color(0.03, 0.04, 0.07)
-			_sky_mat.sky_horizon_color = Color(0.08, 0.10, 0.15)
-			_sky_mat.ground_horizon_color = Color(0.05, 0.06, 0.09)
-			_sky_mat.ground_bottom_color = Color(0.02, 0.02, 0.03)
-			_env.ambient_light_energy = 0.22
+			_sky_mat.sky_top_color = Color(0.03, 0.05, 0.06)
+			_sky_mat.sky_horizon_color = Color(0.07, 0.12, 0.12)
+			_sky_mat.ground_horizon_color = Color(0.04, 0.07, 0.07)
+			_sky_mat.ground_bottom_color = Color(0.02, 0.03, 0.03)
+			_env.ambient_light_energy = 0.26
 			_env.tonemap_exposure = 1.15
-			_key_light.rotation_degrees = Vector3(-50.0, 22.0, 0.0)
-			_key_light.light_color = Color(0.72, 0.80, 0.96)
-			_key_light.light_energy = 0.65
-			_fill_light.light_color = Color(0.32, 0.40, 0.56)
-			_fill_light.light_energy = 0.20
-			_rim_light.light_color = Color(0.76, 0.86, 1.0)
-			_rim_light.light_energy = 0.95
-			_floor_mat.set_shader_parameter("base_color", Color(0.10, 0.11, 0.13))
+			_key_light.rotation_degrees = Vector3(-48.0, 22.0, 0.0)
+			_key_light.light_color = Color(0.74, 0.84, 0.96)
+			_key_light.light_energy = 0.70
+			_fill_light.light_color = Color(0.28, 0.44, 0.42)
+			_fill_light.light_energy = 0.26
+			_rim_light.light_color = Color(0.68, 0.92, 0.84)
+			_rim_light.light_energy = 1.05
+			_floor_mat.set_shader_parameter("base_color", Color(0.07, 0.09, 0.09))
+			_floor_mat.set_shader_parameter("ring_color", Color(0.24, 0.88, 0.56))
 	if _btn_light_preset != null:
-		_btn_light_preset.text = "Light: " + name_str
+		_btn_light_preset.text = "Light: %s" % LIGHTING_PRESETS[_light_preset_idx]
 	if _car_instance != null and _car_instance.has_method("set_day_factor"):
-		var day_f: float = 1.0 if _light_preset_idx == 0 else (0.55 if _light_preset_idx == 1 else (0.25 if _light_preset_idx == 2 else 0.05))
+		var day_f: float = 0.72 if _light_preset_idx == 0 else (1.0 if _light_preset_idx == 1 else (0.50 if _light_preset_idx == 2 else 0.05))
 		_car_instance.call("set_day_factor", day_f)
+	_refresh_reflection_probe()
 
 func _on_toggle_hood() -> void:
 	if not _hood_supported or _car_instance == null:
@@ -786,268 +788,487 @@ func _on_toggle_ui() -> void:
 	if _btn_toggle_ui != null:
 		_btn_toggle_ui.text = "Hide UI" if _ui_visible else "Show UI"
 
+func _on_apply_save_pressed() -> void:
+	if _plate_input != null:
+		_customization.plate_text = VehicleCustomization.sanitize_plate_text(_plate_input.text)
+		_plate_input.text = _customization.plate_text
+	if _presentation != null:
+		_presentation.apply_customization(_customization)
+	var ok: bool = _customization.save()
+	_show_toast("Customization saved!" if ok else "Failed to save customization", 2.0)
+
+func _on_reset_customization_pressed() -> void:
+	_customization.reset_defaults()
+	if _plate_input != null:
+		_plate_input.text = _customization.plate_text
+	if _presentation != null:
+		_presentation.apply_customization(_customization)
+	_sync_garage_buttons()
+	_show_toast("Defaults restored (tap APPLY to save)", 2.0)
+
+func _on_back_to_race_pressed() -> void:
+	if ResourceLoader.exists(RACING_MAIN_SCENE_PATH):
+		get_tree().change_scene_to_file(RACING_MAIN_SCENE_PATH)
+	else:
+		_show_toast("Racing scene not found", 2.0)
+
+func _apply_live_preview() -> void:
+	if _presentation != null:
+		_presentation.apply_customization(_customization)
+	_sync_garage_buttons()
+
+func _show_toast(msg: String, dur: float = 2.0) -> void:
+	if _toast_panel == null or _toast_label == null:
+		return
+	_toast_label.text = msg
+	_toast_panel.visible = true
+	_toast_timer = dur
+
+func _make_panel_style(accent: Color = Color(0.24, 0.78, 0.44, 0.72), bg: Color = Color(0.05, 0.08, 0.07, 0.88)) -> StyleBoxFlat:
+	var ps := StyleBoxFlat.new()
+	ps.bg_color = bg
+	ps.border_color = accent
+	ps.set_border_width_all(1)
+	ps.set_corner_radius_all(10)
+	ps.set_content_margin_all(10)
+	return ps
+
+func _make_btn(txt: String, min_sz: Vector2 = Vector2(0, 48), accent: bool = false) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.custom_minimum_size = min_sz
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 11)
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.11, 0.34, 0.20, 0.94) if accent else Color(0.08, 0.12, 0.11, 0.92)
+	st.border_color = Color(0.26, 0.86, 0.48, 0.85) if accent else Color(0.45, 0.56, 0.52, 0.40)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(7)
+	b.add_theme_stylebox_override("normal", st)
+	b.add_theme_color_override("font_color", Color(0.95, 0.98, 0.96))
+	return b
+
 func _build_hud() -> void:
 	_ui_layer = CanvasLayer.new()
-	_ui_layer.name = "CarLabHUD"
+	_ui_layer.name = "CarLabGarageHUD"
 	add_child(_ui_layer)
 
-	# Always-visible compact toggle button in top-right corner
-	_btn_toggle_ui = Button.new()
-	_btn_toggle_ui.text = "Hide UI"
-	_btn_toggle_ui.custom_minimum_size = Vector2(96, 48)
-	_btn_toggle_ui.anchor_left = 1.0
-	_btn_toggle_ui.anchor_right = 1.0
-	_btn_toggle_ui.offset_left = -112
-	_btn_toggle_ui.offset_top = 14
-	_btn_toggle_ui.offset_right = -16
-	_btn_toggle_ui.offset_bottom = 62
+	var top_bar := HBoxContainer.new()
+	top_bar.anchor_left = 0.0
+	top_bar.anchor_right = 0.0
+	top_bar.offset_left = 14
+	top_bar.offset_top = 12
+	top_bar.offset_right = 330
+	top_bar.offset_bottom = 60
+	top_bar.add_theme_constant_override("separation", 8)
+	_ui_layer.add_child(top_bar)
+
+	var back_btn := _make_btn("< DRIVE", Vector2(96, 48), true)
+	back_btn.pressed.connect(_on_back_to_race_pressed)
+	top_bar.add_child(back_btn)
+
+	_btn_toggle_ui = _make_btn("Hide UI", Vector2(88, 48), false)
 	_btn_toggle_ui.pressed.connect(_on_toggle_ui)
-	_ui_layer.add_child(_btn_toggle_ui)
+	top_bar.add_child(_btn_toggle_ui)
+
+	_blocking_controls.append(back_btn)
+	_blocking_controls.append(_btn_toggle_ui)
 
 	_panel_root = Control.new()
 	_panel_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_panel_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui_layer.add_child(_panel_root)
 
-	# Left diagnostics panel
-	var diag_panel := PanelContainer.new()
-	diag_panel.offset_left = 16
-	diag_panel.offset_top = 14
-	diag_panel.offset_right = 344
-	diag_panel.offset_bottom = 420
-	var ps := StyleBoxFlat.new()
-	ps.bg_color = Color(0.08, 0.09, 0.11, 0.84)
-	ps.border_color = Color(0.32, 0.36, 0.42, 0.9)
-	ps.set_border_width_all(1)
-	ps.set_corner_radius_all(8)
-	ps.set_content_margin_all(12)
-	diag_panel.add_theme_stylebox_override("panel", ps)
-	_panel_root.add_child(diag_panel)
+	# Left vehicle info & quick controls card
+	_info_panel = PanelContainer.new()
+	_info_panel.offset_left = 14
+	_info_panel.offset_top = 68
+	_info_panel.offset_right = 286
+	_info_panel.offset_bottom = 352
+	_info_panel.add_theme_stylebox_override("panel", _make_panel_style())
+	_panel_root.add_child(_info_panel)
+	_blocking_controls.append(_info_panel)
 
-	var diag_vbox := VBoxContainer.new()
-	diag_vbox.add_theme_constant_override("separation", 6)
-	diag_panel.add_child(diag_vbox)
+	var iv := VBoxContainer.new()
+	iv.add_theme_constant_override("separation", 6)
+	_info_panel.add_child(iv)
 
-	var title := Label.new()
-	title.text = "AFTERLANE — CAR LAB"
-	title.add_theme_font_size_override("font_size", 16)
-	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	diag_vbox.add_child(title)
+	var brand := Label.new()
+	brand.text = "AFTERLANE GARAGE"
+	brand.add_theme_font_size_override("font_size", 15)
+	brand.add_theme_color_override("font_color", Color(0.28, 0.88, 0.50))
+	iv.add_child(brand)
 
 	_status_label = Label.new()
-	_status_label.text = "Source: initializing..."
-	_status_label.add_theme_font_size_override("font_size", 12)
-	_status_label.add_theme_color_override("font_color", Color(0.76, 0.84, 0.95))
-	diag_vbox.add_child(_status_label)
+	_status_label.text = "Charger R/T Classic"
+	_status_label.add_theme_font_size_override("font_size", 14)
+	_status_label.add_theme_color_override("font_color", Color(0.96, 0.98, 0.97))
+	iv.add_child(_status_label)
+
+	_spec_label = Label.new()
+	_spec_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_spec_label.add_theme_font_size_override("font_size", 11)
+	_spec_label.add_theme_color_override("font_color", Color(0.76, 0.86, 0.82))
+	if _active_def != null:
+		_spec_label.text = "Class: %s  |  Drivetrain: %s\nTop Speed: %d km/h  |  %d-Speed\nModel: Procedural 1970 Charger R/T" % [
+			_active_def.get_class_label(),
+			_active_def.get_drivetrain_label(),
+			int(roundf(_active_def.max_speed_asphalt_ms * 3.6)),
+			_active_def.gear_ratios.size()
+		]
+	iv.add_child(_spec_label)
+
+	var q_grid := GridContainer.new()
+	q_grid.columns = 2
+	q_grid.add_theme_constant_override("h_separation", 6)
+	q_grid.add_theme_constant_override("v_separation", 6)
+	iv.add_child(q_grid)
+
+	_btn_hood = _make_btn("Hood", Vector2(122, 48))
+	_btn_hood.pressed.connect(_on_toggle_hood)
+	q_grid.add_child(_btn_hood)
+
+	_btn_headlights = _make_btn("Lights", Vector2(122, 48))
+	_btn_headlights.pressed.connect(_on_toggle_headlights)
+	q_grid.add_child(_btn_headlights)
+
+	_btn_light_preset = _make_btn("Light: Emerald", Vector2(122, 48))
+	_btn_light_preset.pressed.connect(_on_cycle_lighting)
+	q_grid.add_child(_btn_light_preset)
+
+	_btn_turntable = _make_btn("Spin: ON", Vector2(122, 48))
+	_btn_turntable.pressed.connect(_on_toggle_turntable)
+	q_grid.add_child(_btn_turntable)
+
+	# Right-side Garage Customization & Car Lab panel
+	_garage_panel = PanelContainer.new()
+	_garage_panel.anchor_left = 1.0
+	_garage_panel.anchor_right = 1.0
+	_garage_panel.anchor_top = 0.0
+	_garage_panel.anchor_bottom = 1.0
+	_garage_panel.offset_left = -324
+	_garage_panel.offset_right = -14
+	_garage_panel.offset_top = 12
+	_garage_panel.offset_bottom = -82
+	_garage_panel.add_theme_stylebox_override("panel", _make_panel_style())
+	_panel_root.add_child(_garage_panel)
+	_blocking_controls.append(_garage_panel)
+
+	var gv := VBoxContainer.new()
+	gv.add_theme_constant_override("separation", 8)
+	_garage_panel.add_child(gv)
+
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
+	gv.add_child(tabs)
+	_btn_tab_garage = _make_btn("CUSTOMIZE", Vector2(0, 48), true)
+	_btn_tab_garage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_tab_garage.pressed.connect(func() -> void: _switch_tab("garage"))
+	tabs.add_child(_btn_tab_garage)
+	_btn_tab_lab = _make_btn("CAR LAB", Vector2(0, 48), false)
+	_btn_tab_lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_tab_lab.pressed.connect(func() -> void: _switch_tab("lab"))
+	tabs.add_child(_btn_tab_lab)
+
+	# Tab 1: Customization ScrollContainer
+	_garage_scroll = ScrollContainer.new()
+	_garage_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_garage_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	gv.add_child(_garage_scroll)
+
+	var cv := VBoxContainer.new()
+	cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cv.add_theme_constant_override("separation", 8)
+	_garage_scroll.add_child(cv)
+
+	_add_section_label(cv, "BODY PAINT")
+	var paint_grid := GridContainer.new()
+	paint_grid.columns = 2
+	paint_grid.add_theme_constant_override("h_separation", 6)
+	paint_grid.add_theme_constant_override("v_separation", 6)
+	cv.add_child(paint_grid)
+	for p in VehicleCustomization.get_available_paints(_active_def):
+		var pid: String = str(p["id"])
+		var b := _make_btn(str(p.get("name", pid)), Vector2(130, 48))
+		var pcol: Color = p.get("color", Color.WHITE) as Color
+		var st := b.get_theme_stylebox("normal").duplicate() as StyleBoxFlat
+		st.border_color = pcol
+		st.border_width_left = 8
+		b.add_theme_stylebox_override("normal", st)
+		b.pressed.connect(func() -> void:
+			_customization.paint_id = pid
+			_apply_live_preview()
+		)
+		paint_grid.add_child(b)
+		_paint_buttons[pid] = b
+
+	_add_section_label(cv, "WHEEL STYLE")
+	_build_option_grid(cv, VehicleCustomization.WHEEL_STYLES, _wheel_buttons, func(oid: String) -> void:
+		_customization.wheel_style_id = oid
+		_apply_live_preview()
+	)
+
+	_add_section_label(cv, "RIM COLOR")
+	_build_option_grid(cv, VehicleCustomization.RIM_COLORS, _rim_buttons, func(oid: String) -> void:
+		_customization.rim_color_id = oid
+		_apply_live_preview()
+	)
+
+	_add_section_label(cv, "WINDOW TINT")
+	_build_option_grid(cv, VehicleCustomization.WINDOW_TINTS, _tint_buttons, func(oid: String) -> void:
+		_customization.window_tint_id = oid
+		_apply_live_preview()
+	)
+
+	_add_section_label(cv, "HEADLIGHT APPEARANCE")
+	_build_option_grid(cv, VehicleCustomization.HEADLIGHT_STYLES, _hl_buttons, func(oid: String) -> void:
+		_customization.headlight_style_id = oid
+		_apply_live_preview()
+	)
+
+	_add_section_label(cv, "LICENSE PLATE")
+	_plate_input = LineEdit.new()
+	_plate_input.max_length = VehicleCustomization.MAX_PLATE_LEN
+	_plate_input.text = _customization.plate_text
+	_plate_input.placeholder_text = "AFTRLN"
+	_plate_input.custom_minimum_size = Vector2(0, 48)
+	_plate_input.text_changed.connect(func(new_t: String) -> void:
+		_customization.plate_text = VehicleCustomization.sanitize_plate_text(new_t)
+		if _presentation != null:
+			_presentation.apply_customization(_customization)
+	)
+	cv.add_child(_plate_input)
+	_build_option_grid(cv, VehicleCustomization.PLATE_THEMES, _plate_theme_buttons, func(oid: String) -> void:
+		_customization.plate_theme_id = oid
+		_apply_live_preview()
+	)
+
+	_add_section_label(cv, "VISUAL ACCESSORIES")
+	_build_option_grid(cv, VehicleCustomization.ACCESSORY_DEFS, _acc_buttons, func(aid: String) -> void:
+		var next_v: bool = not _customization.is_accessory_enabled(aid)
+		_customization.set_accessory_enabled(aid, next_v)
+		_apply_live_preview()
+	)
+
+	# Tab 2: Original Car Lab Diagnostics
+	_lab_box = VBoxContainer.new()
+	_lab_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_lab_box.visible = false
+	_lab_box.add_theme_constant_override("separation", 6)
+	gv.add_child(_lab_box)
 
 	var src_row := HBoxContainer.new()
 	src_row.add_theme_constant_override("separation", 6)
-	diag_vbox.add_child(src_row)
-
-	_btn_load_v2 = Button.new()
-	_btn_load_v2.text = "Load V2"
-	_btn_load_v2.custom_minimum_size = Vector2(0, 40)
-	_btn_load_v2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_load_v2.pressed.connect(func(): _load_vehicle_from_path(SOURCE_CAR_SCRIPT_PATH, "CHARGER V2 SOURCE", false))
-	src_row.add_child(_btn_load_v2)
-
-	_btn_load_prod = Button.new()
-	_btn_load_prod.text = "Prod Ref"
-	_btn_load_prod.custom_minimum_size = Vector2(0, 40)
-	_btn_load_prod.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_load_prod.tooltip_text = "Optional reference-only load of production res://scripts/drivable_car.gd"
-	_btn_load_prod.pressed.connect(func(): _load_vehicle_from_path(PROD_REF_SCRIPT_PATH, "PROD REFERENCE", true))
-	src_row.add_child(_btn_load_prod)
+	_lab_box.add_child(src_row)
+	var b_v2 := _make_btn("Load V2", Vector2(0, 48))
+	b_v2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_v2.pressed.connect(func() -> void: _load_vehicle_from_path(SOURCE_CAR_SCRIPT_PATH, "CHARGER V2 SOURCE", false))
+	src_row.add_child(b_v2)
+	var b_prod := _make_btn("Charger R/T", Vector2(0, 48), true)
+	b_prod.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_prod.pressed.connect(func() -> void: _load_garage_vehicle(_active_def))
+	src_row.add_child(b_prod)
 
 	_diag_label = RichTextLabel.new()
 	_diag_label.bbcode_enabled = true
 	_diag_label.scroll_active = true
 	_diag_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_diag_label.custom_minimum_size = Vector2(0, 260)
-	_diag_label.add_theme_font_size_override("normal_font_size", 12)
-	diag_vbox.add_child(_diag_label)
+	_diag_label.add_theme_font_size_override("normal_font_size", 11)
+	_lab_box.add_child(_diag_label)
 
-	# Center warning banner shown when primary charger_v2_drivable_car.gd is absent or fails to load
+	# Footer Apply / Reset row
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 6)
+	gv.add_child(foot)
+	var btn_reset := _make_btn("RESET", Vector2(88, 48))
+	btn_reset.pressed.connect(_on_reset_customization_pressed)
+	foot.add_child(btn_reset)
+	var btn_save := _make_btn("APPLY & SAVE", Vector2(0, 48), true)
+	btn_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_save.pressed.connect(_on_apply_save_pressed)
+	foot.add_child(btn_save)
+
+	# Bottom camera preset bar
+	_cam_bar = PanelContainer.new()
+	_cam_bar.anchor_left = 0.5
+	_cam_bar.anchor_right = 0.5
+	_cam_bar.anchor_top = 1.0
+	_cam_bar.anchor_bottom = 1.0
+	_cam_bar.offset_left = -286
+	_cam_bar.offset_right = 286
+	_cam_bar.offset_top = -70
+	_cam_bar.offset_bottom = -12
+	_cam_bar.add_theme_stylebox_override("panel", _make_panel_style())
+	_panel_root.add_child(_cam_bar)
+	_blocking_controls.append(_cam_bar)
+
+	var cam_hbox := HBoxContainer.new()
+	cam_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	cam_hbox.add_theme_constant_override("separation", 6)
+	_cam_bar.add_child(cam_hbox)
+	for pair in [["3/4", "hero"], ["Front", "front"], ["Rear", "rear"], ["Wheel", "wheel"], ["Interior", "interior"], ["Top", "top"]]:
+		var cb := _make_btn(str(pair[0]), Vector2(84, 48))
+		var pid: String = str(pair[1])
+		cb.pressed.connect(func() -> void: _set_camera_preset(pid))
+		cam_hbox.add_child(cb)
+
+	# Missing dependency banner (only visible when Load V2 fails)
 	_missing_banner = PanelContainer.new()
 	_missing_banner.anchor_left = 0.5
 	_missing_banner.anchor_right = 0.5
 	_missing_banner.anchor_top = 0.5
 	_missing_banner.anchor_bottom = 0.5
-	_missing_banner.offset_left = -220
-	_missing_banner.offset_right = 220
-	_missing_banner.offset_top = -64
-	_missing_banner.offset_bottom = 64
-	var ws := StyleBoxFlat.new()
-	ws.bg_color = Color(0.22, 0.10, 0.08, 0.90)
-	ws.border_color = Color(0.92, 0.52, 0.24, 0.95)
-	ws.set_border_width_all(2)
-	ws.set_corner_radius_all(10)
-	ws.set_content_margin_all(16)
-	_missing_banner.add_theme_stylebox_override("panel", ws)
+	_missing_banner.offset_left = -200
+	_missing_banner.offset_right = 200
+	_missing_banner.offset_top = -60
+	_missing_banner.offset_bottom = 60
 	_missing_banner.visible = false
+	_missing_banner.add_theme_stylebox_override("panel", _make_panel_style(Color(0.92, 0.52, 0.24), Color(0.20, 0.09, 0.07, 0.94)))
 	_panel_root.add_child(_missing_banner)
-
 	_missing_banner_label = Label.new()
 	_missing_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_missing_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_missing_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_missing_banner_label.add_theme_font_size_override("font_size", 13)
-	_missing_banner_label.add_theme_color_override("font_color", Color(1.0, 0.93, 0.84))
+	_missing_banner_label.add_theme_font_size_override("font_size", 12)
 	_missing_banner.add_child(_missing_banner_label)
 
-	# Right-side action controls (hood / lights / lighting preset / spin)
-	var act_panel := PanelContainer.new()
-	act_panel.anchor_left = 1.0
-	act_panel.anchor_right = 1.0
-	act_panel.offset_left = -210
-	act_panel.offset_top = 74
-	act_panel.offset_right = -16
-	act_panel.offset_bottom = 292
-	act_panel.add_theme_stylebox_override("panel", ps.duplicate())
-	_panel_root.add_child(act_panel)
+	# Toast banner
+	_toast_panel = PanelContainer.new()
+	_toast_panel.anchor_left = 0.5
+	_toast_panel.anchor_right = 0.5
+	_toast_panel.offset_left = -150
+	_toast_panel.offset_right = 150
+	_toast_panel.offset_top = 16
+	_toast_panel.offset_bottom = 58
+	_toast_panel.visible = false
+	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_panel.add_theme_stylebox_override("panel", _make_panel_style())
+	_ui_layer.add_child(_toast_panel)
+	_toast_label = Label.new()
+	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_label.add_theme_font_size_override("font_size", 13)
+	_toast_panel.add_child(_toast_label)
 
-	var act_vbox := VBoxContainer.new()
-	act_vbox.add_theme_constant_override("separation", 6)
-	act_panel.add_child(act_vbox)
+	_sync_garage_buttons()
 
-	_btn_hood = Button.new()
-	_btn_hood.text = "Hood: N/A"
-	_btn_hood.custom_minimum_size = Vector2(0, 44)
-	_btn_hood.pressed.connect(_on_toggle_hood)
-	act_vbox.add_child(_btn_hood)
+func _add_section_label(parent: VBoxContainer, txt: String) -> void:
+	var l := Label.new()
+	l.text = txt
+	l.add_theme_font_size_override("font_size", 11)
+	l.add_theme_color_override("font_color", Color(0.30, 0.88, 0.52))
+	parent.add_child(l)
 
-	_btn_headlights = Button.new()
-	_btn_headlights.text = "Headlights: N/A"
-	_btn_headlights.custom_minimum_size = Vector2(0, 44)
-	_btn_headlights.pressed.connect(_on_toggle_headlights)
-	act_vbox.add_child(_btn_headlights)
+func _build_option_grid(parent: VBoxContainer, defs: Array[Dictionary], btn_map: Dictionary, on_pick: Callable) -> void:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	parent.add_child(grid)
+	for d in defs:
+		var oid: String = str(d["id"])
+		var b := _make_btn(str(d["name"]), Vector2(130, 48))
+		b.pressed.connect(func() -> void: on_pick.call(oid))
+		grid.add_child(b)
+		btn_map[oid] = b
 
-	_btn_light_preset = Button.new()
-	_btn_light_preset.text = "Light: Studio Bright"
-	_btn_light_preset.custom_minimum_size = Vector2(0, 44)
-	_btn_light_preset.pressed.connect(_on_cycle_lighting)
-	act_vbox.add_child(_btn_light_preset)
+func _switch_tab(tab: String) -> void:
+	_active_tab = tab
+	var is_g: bool = (tab == "garage")
+	if _garage_scroll != null:
+		_garage_scroll.visible = is_g
+	if _lab_box != null:
+		_lab_box.visible = not is_g
+	_set_btn_active(_btn_tab_garage, is_g)
+	_set_btn_active(_btn_tab_lab, not is_g)
 
-	_btn_turntable = Button.new()
-	_btn_turntable.text = "Spin: OFF"
-	_btn_turntable.custom_minimum_size = Vector2(0, 44)
-	_btn_turntable.pressed.connect(_on_toggle_turntable)
-	act_vbox.add_child(_btn_turntable)
+func _set_btn_active(b: Button, active: bool) -> void:
+	if b == null:
+		return
+	var st := b.get_theme_stylebox("normal").duplicate() as StyleBoxFlat
+	if st == null:
+		return
+	st.bg_color = Color(0.11, 0.36, 0.22, 0.96) if active else Color(0.08, 0.12, 0.11, 0.90)
+	if st.border_width_left < 4:
+		st.border_color = Color(0.28, 0.88, 0.50, 0.95) if active else Color(0.45, 0.56, 0.52, 0.36)
+	b.add_theme_stylebox_override("normal", st)
 
-	# Bottom camera presets bar
-	var cam_bar := PanelContainer.new()
-	cam_bar.anchor_left = 0.5
-	cam_bar.anchor_right = 0.5
-	cam_bar.anchor_top = 1.0
-	cam_bar.anchor_bottom = 1.0
-	cam_bar.offset_left = -360
-	cam_bar.offset_right = 360
-	cam_bar.offset_top = -70
-	cam_bar.offset_bottom = -14
-	cam_bar.add_theme_stylebox_override("panel", ps.duplicate())
-	_panel_root.add_child(cam_bar)
+func _sync_garage_buttons() -> void:
+	if _customization == null:
+		return
+	for k in _paint_buttons.keys():
+		_set_btn_active(_paint_buttons[k] as Button, str(k) == _customization.paint_id)
+	for k in _wheel_buttons.keys():
+		_set_btn_active(_wheel_buttons[k] as Button, str(k) == _customization.wheel_style_id)
+	for k in _rim_buttons.keys():
+		_set_btn_active(_rim_buttons[k] as Button, str(k) == _customization.rim_color_id)
+	for k in _tint_buttons.keys():
+		_set_btn_active(_tint_buttons[k] as Button, str(k) == _customization.window_tint_id)
+	for k in _hl_buttons.keys():
+		_set_btn_active(_hl_buttons[k] as Button, str(k) == _customization.headlight_style_id)
+	for k in _plate_theme_buttons.keys():
+		_set_btn_active(_plate_theme_buttons[k] as Button, str(k) == _customization.plate_theme_id)
+	for k in _acc_buttons.keys():
+		var on: bool = _customization.is_accessory_enabled(str(k))
+		var ab := _acc_buttons[k] as Button
+		_set_btn_active(ab, on)
+		for d in VehicleCustomization.ACCESSORY_DEFS:
+			if str(d["id"]) == str(k):
+				ab.text = "%s: %s" % [str(d["name"]), "ON" if on else "OFF"]
+				break
 
-	var cam_hbox := HBoxContainer.new()
-	cam_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	cam_hbox.add_theme_constant_override("separation", 6)
-	cam_bar.add_child(cam_hbox)
-
-	var presets: Array = [
-		["3/4", "hero"],
-		["Front", "front"],
-		["Rear", "rear"],
-		["Left", "left"],
-		["Right", "right"],
-		["Top", "top"],
-		["Reset", "hero"]
-	]
-	for p in presets:
-		var b := Button.new()
-		b.text = str(p[0])
-		b.custom_minimum_size = Vector2(82, 40)
-		var pid: String = str(p[1])
-		b.pressed.connect(func(): _set_camera_preset(pid))
-		cam_hbox.add_child(b)
-
-	_preset_badge = Label.new()
-	_preset_badge.anchor_left = 0.5
-	_preset_badge.anchor_right = 0.5
-	_preset_badge.offset_left = -220
-	_preset_badge.offset_right = 220
-	_preset_badge.offset_top = 14
-	_preset_badge.offset_bottom = 42
-	_preset_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_preset_badge.text = "Drag: Orbit  |  Right/Shift+Drag: Pan  |  Wheel/Pinch: Zoom"
-	_preset_badge.add_theme_font_size_override("font_size", 12)
-	_preset_badge.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96, 0.88))
-	_panel_root.add_child(_preset_badge)
-
-func _update_missing_banner(show_banner: bool, is_reference: bool) -> void:
+func _update_missing_banner(show_banner: bool, is_garage_ref: bool) -> void:
 	if _missing_banner == null or _missing_banner_label == null:
 		return
 	_missing_banner.visible = show_banner
 	if show_banner:
-		if is_reference:
-			_missing_banner_label.text = "Failed to load production reference script:\n" + PROD_REF_SCRIPT_PATH
+		if is_garage_ref:
+			_missing_banner_label.text = "Failed to load vehicle script:\n" + _active_source_path
 		else:
-			_missing_banner_label.text = "charger_procedural_v2.zip source script not found yet.\n\nCopy its drivable_car.gd to:\n" + SOURCE_CAR_SCRIPT_PATH + "\n(remove/rename duplicate class_name DrivableCar if present)\nthen press 'Load V2'.\n\nNo fake replacement car is displayed."
+			_missing_banner_label.text = "charger_v2_drivable_car.gd not present yet.\nTap 'Charger R/T' to customize production vehicle.\n\nNo fake replacement car is spawned."
 
 func _update_controls_state() -> void:
 	if _status_label != null:
-		_status_label.text = "Source: " + _active_source_label
+		_status_label.text = _active_source_label
+	if _spec_label != null and _presentation != null and _active_def != null:
+		_spec_label.text = "Class: %s  |  Drivetrain: %s\nTop Speed: %d km/h  |  %d-Speed\nModel: %s" % [
+			_active_def.get_class_label(),
+			_active_def.get_drivetrain_label(),
+			int(roundf(_active_def.max_speed_asphalt_ms * 3.6)),
+			_active_def.gear_ratios.size(),
+			_presentation.get_visual_pipeline_label()
+		]
 	if _btn_hood != null:
 		_btn_hood.disabled = not _hood_supported
-		if _hood_supported:
-			_btn_hood.text = ("Hood: OPEN [H]" if _hood_open_state else "Hood: CLOSED [H]")
-		else:
-			_btn_hood.text = "Hood: N/A"
+		_btn_hood.text = ("Hood: OPEN" if _hood_open_state else "Hood: CLOSED") if _hood_supported else "Hood: N/A"
 	if _btn_headlights != null:
 		_btn_headlights.disabled = not _headlights_supported
-		if _headlights_supported:
-			_btn_headlights.text = ("Lights: ON [L]" if _headlights_on_state else "Lights: OFF [L]")
-		else:
-			_btn_headlights.text = "Lights: N/A"
+		_btn_headlights.text = ("Lights: ON" if _headlights_on_state else "Lights: OFF") if _headlights_supported else "Lights: N/A"
 
 func _render_diagnostics() -> void:
 	if _diag_label == null:
 		return
-	var lines: PackedStringArray = PackedStringArray()
-	lines.append("[b]Script:[/b] " + _active_source_path)
+	var lines := PackedStringArray()
+	lines.append("[b]Source:[/b] " + _active_source_path)
+	lines.append("[b]Pipeline:[/b] " + (_presentation.get_visual_pipeline_label() if _presentation != null else "Direct script"))
 	if _last_diag.is_empty():
-		lines.append("[b]Loaded:[/b] No vehicle instantiated")
+		lines.append("[b]Loaded:[/b] None")
 	else:
-		lines.append("[b]Meshes:[/b] " + str(_last_diag.get("mesh_count", 0)))
-		lines.append("[b]Triangles:[/b] " + str(_last_diag.get("tri_count", 0)))
-		lines.append("[b]Materials:[/b] " + str(_last_diag.get("material_count", 0)))
-		var mc: Dictionary = _last_diag.get("material_classes", {})
-		if not mc.is_empty():
-			var parts: PackedStringArray = PackedStringArray()
-			for k in mc.keys():
-				parts.append(str(k) + "×" + str(mc[k]))
-			lines.append("  " + ", ".join(parts))
-		var wnodes: Array = _last_diag.get("wheel_nodes", [])
-		lines.append("[b]Wheel nodes:[/b] " + str(wnodes.size()))
-		if not wnodes.is_empty():
-			var sample_count: int = mini(wnodes.size(), 8)
-			var wsample: PackedStringArray = PackedStringArray()
-			for i in range(sample_count):
-				wsample.append(str(wnodes[i]))
-			var suffix: String = " ..." if wnodes.size() > sample_count else ""
-			lines.append("  " + ", ".join(wsample) + suffix)
-		var l: float = float(_last_diag.get("length", 0.0))
-		var w: float = float(_last_diag.get("width", 0.0))
-		var h: float = float(_last_diag.get("height", 0.0))
-		lines.append("[b]Dimensions (L×W×H):[/b] %.2f × %.2f × %.2f m" % [l, w, h])
-		lines.append("[b]Raw Y range:[/b] %.3f .. %.3f m" % [float(_last_diag.get("min_y", 0.0)), float(_last_diag.get("max_y", 0.0))])
-		lines.append("[b]Hood control:[/b] " + (_hood_mode if _hood_supported else "none"))
-		lines.append("[b]Headlights:[/b] " + ("toggle_headlights()" if _headlights_supported else "none"))
-
-	lines.append("")
+		lines.append("[b]Meshes:[/b] %d  |  [b]Tris:[/b] %d" % [int(_last_diag.get("mesh_count", 0)), int(_last_diag.get("tri_count", 0))])
+		lines.append("[b]Materials:[/b] %d" % int(_last_diag.get("material_count", 0)))
+		lines.append("[b]Size (L×W×H):[/b] %.2f × %.2f × %.2f m" % [
+			float(_last_diag.get("length", 0.0)),
+			float(_last_diag.get("width", 0.0)),
+			float(_last_diag.get("height", 0.0))
+		])
+		lines.append("[b]Hood:[/b] %s  |  [b]Lights:[/b] %s" % [
+			_hood_mode if _hood_supported else "none",
+			"supported" if _headlights_supported else "none"
+		])
+		lines.append("[b]Probe:[/b] ReflectionProbe UPDATE_ONCE")
 	if _last_missing_deps.is_empty():
-		lines.append("[color=#79d98c][b]Missing deps:[/b] 0[/color]")
+		lines.append("[color=#5ee88c][b]Issues:[/b] 0[/color]")
 	else:
-		lines.append("[color=#ff9a6a][b]Missing / Issues (" + str(_last_missing_deps.size()) + "):[/b][/color]")
+		lines.append("[color=#ff9a6a][b]Issues (%d):[/b][/color]" % _last_missing_deps.size())
 		for md in _last_missing_deps:
 			lines.append("• " + md)
-
 	_diag_label.text = "\n".join(lines)

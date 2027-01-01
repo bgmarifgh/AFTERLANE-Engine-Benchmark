@@ -19,6 +19,7 @@ signal event_retry_requested()
 signal event_free_roam_requested()
 signal mp_connect_requested(address: String, port: int, player_name: String)
 signal mp_disconnect_requested()
+signal garage_requested()
 
 var settings: HUDSettings
 var telemetry: DrivingTelemetry
@@ -66,6 +67,7 @@ var _btn_time: Button
 var _btn_quality: Button
 var _btn_hood: Button
 var _btn_free_drift: Button
+var _btn_garage: Button
 var _race_manager: RaceManager
 var _network_manager: NetworkManager
 var _mp_status_timer: float = 0.0
@@ -425,6 +427,16 @@ func _build_settings_drawer() -> void:
 		show_toast("Free-Roam Drift: %s" % ("ON" if settings.show_free_roam_drift else "OFF"))
 	)
 	grid.add_child(_btn_free_drift)
+
+	_btn_garage = _make_drawer_btn("GARAGE", Vector2(138, 48))
+	_btn_garage.add_theme_color_override("font_color", Color(0.32, 0.90, 0.54))
+	_btn_garage.pressed.connect(func() -> void:
+		_drawer_open = false
+		_settings_drawer.visible = false
+		touch_controls.release_all_inputs()
+		garage_requested.emit()
+	)
+	grid.add_child(_btn_garage)
 
 	var reset_row := HBoxContainer.new()
 	reset_row.add_theme_constant_override("separation", 6)
