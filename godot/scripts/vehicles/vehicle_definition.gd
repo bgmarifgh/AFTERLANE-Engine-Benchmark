@@ -52,7 +52,7 @@ enum Drivetrain {
 @export var drift_stability: float = 1.0
 
 @export_group("Visual Model Pipeline")
-@export_file("*.glb,*.gltf,*.tscn") var visual_model_path: String = ""
+@export_file("*.glb", "*.gltf", "*.tscn") var visual_model_path: String = ""
 @export var model_scale: float = 1.0
 @export var model_yaw_offset_deg: float = 0.0
 @export var model_y_offset_m: float = 0.0
