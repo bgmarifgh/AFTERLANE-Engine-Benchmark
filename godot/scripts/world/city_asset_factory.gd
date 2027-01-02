@@ -13,8 +13,10 @@ var mat_lane_white: StandardMaterial3D
 var mat_lane_yellow: StandardMaterial3D
 var mat_sidewalk: StandardMaterial3D
 var mat_concrete: StandardMaterial3D
-var mat_grass: StandardMaterial3D
-var mat_water: StandardMaterial3D
+var mat_grass: Material
+var mat_water: Material
+var _terrain_shader_mat: ShaderMaterial
+var _water_shader_mat: ShaderMaterial
 var mat_glass_tower_a: StandardMaterial3D
 var mat_glass_tower_b: StandardMaterial3D
 var mat_glass_tower_c: StandardMaterial3D
@@ -36,6 +38,9 @@ var mat_flower: StandardMaterial3D
 
 var night_mats: Array[StandardMaterial3D] = []
 var wet_mats: Array[Dictionary] = []
+
+var tree_factory: NaturalTreeFactory
+var veg_factory: NaturalVegetationFactory
 
 var tree_mesh_broad: ArrayMesh
 var tree_mesh_tall: ArrayMesh
@@ -104,18 +109,11 @@ func _build_materials() -> void:
 	mat_sidewalk = _simple_mat(Color(0.77, 0.78, 0.76), 0.86, 0.0)
 	mat_concrete = _simple_mat(Color(0.68, 0.70, 0.69), 0.86, 0.04)
 
-	mat_grass = StandardMaterial3D.new()
-	mat_grass.vertex_color_use_as_albedo = true
-	mat_grass.albedo_color = Color(1.0, 1.0, 1.0)
-	mat_grass.roughness = 0.92
-	mat_grass.metallic = 0.0
+	_terrain_shader_mat = _build_terrain_shader_mat()
+	mat_grass = _terrain_shader_mat
 
-	mat_water = StandardMaterial3D.new()
-	mat_water.albedo_color = Color(0.10, 0.48, 0.56, 0.84)
-	mat_water.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_water.roughness = 0.08
-	mat_water.metallic = 0.18
-	mat_water.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_water_shader_mat = _build_water_shader_mat()
+	mat_water = _water_shader_mat
 
 	mat_glass_tower_a = _make_tower_mat(Color(0.18, 0.24, 0.30), Color(0.32, 0.56, 0.74), Color(0.95, 0.86, 0.62), 6, 10, 101)
 	mat_glass_tower_b = _make_tower_mat(Color(0.22, 0.26, 0.29), Color(0.26, 0.48, 0.58), Color(0.78, 0.92, 1.0), 8, 12, 202)
@@ -173,82 +171,155 @@ func apply_day_factor(day_f: float) -> void:
 			m.emission_energy_multiplier = lerpf(0.25, 3.8, night_f)
 		else:
 			m.emission_energy_multiplier = lerpf(0.08, 1.45, night_f)
+	if _water_shader_mat != null:
+		var sky_tint := Color(0.08, 0.14, 0.24).lerp(Color(0.56, 0.78, 0.92), clampf(day_f, 0.0, 1.0))
+		_water_shader_mat.set_shader_parameter("sky_col", sky_tint)
+		_water_shader_mat.set_shader_parameter("day_amount", clampf(day_f, 0.0, 1.0))
+	if tree_factory != null:
+		tree_factory.apply_day_factor(day_f)
+	if veg_factory != null:
+		veg_factory.apply_day_factor(day_f)
+
+func apply_wind(wind_strength: float, wind_dir: Vector2) -> void:
+	if tree_factory != null:
+		tree_factory.apply_wind(wind_strength, wind_dir)
+	if veg_factory != null:
+		veg_factory.apply_wind(wind_strength, wind_dir)
+	if _water_shader_mat != null:
+		_water_shader_mat.set_shader_parameter("wave_speed", lerpf(0.55, 1.85, clampf(wind_strength, 0.0, 1.0)))
+
+func _make_terrain_detail_tex() -> ImageTexture:
+	var sz: int = 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 24809
+	for y in range(sz):
+		var vy: float = float(y) / float(sz) * TAU
+		for x in range(sz):
+			var vx: float = float(x) / float(sz) * TAU
+			var macro: float = 0.5 + 0.5 * sin(vx * 2.0 + cos(vy * 3.0) * 0.7) * cos(vy * 2.0 - sin(vx * 2.0) * 0.5)
+			var tuft: float = 0.5 + 0.5 * sin(vx * 7.0 + vy * 5.0) * cos(vx * 6.0 - vy * 8.0)
+			var speck: float = rng.randf_range(-0.08, 0.08)
+			var luma: float = clampf(0.84 + (macro - 0.5) * 0.22 + (tuft - 0.5) * 0.14 + speck, 0.62, 1.15)
+			var warm: float = clampf((macro - 0.5) * 0.08 + rng.randf_range(-0.02, 0.02), -0.05, 0.05)
+			img.set_pixel(x, y, Color(clampf(luma + warm, 0.0, 1.0), clampf(luma, 0.0, 1.0), clampf(luma - warm * 0.8, 0.0, 1.0)))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+func _build_terrain_shader_mat() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+
+uniform sampler2D detail_tex : source_color, filter_linear_mipmap, repeat_enable;
+
+varying vec3 v_world_pos;
+varying vec3 v_world_n;
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+void fragment() {
+	vec2 uv_a = v_world_pos.xz * 0.085;
+	vec2 uv_b = vec2(v_world_pos.x * 0.019 - v_world_pos.z * 0.011, v_world_pos.x * 0.011 + v_world_pos.z * 0.019);
+	vec3 det_a = texture(detail_tex, uv_a).rgb;
+	vec3 det_b = texture(detail_tex, uv_b).rgb;
+	float grain = mix(det_a.g, det_b.g, 0.45);
+
+	float slope = clamp(1.0 - v_world_n.y, 0.0, 1.0);
+	float elev = v_world_pos.y;
+	float macro_var = 0.5 + 0.5 * sin(v_world_pos.x * 0.017 + cos(v_world_pos.z * 0.013) * 1.6) * cos(v_world_pos.z * 0.015);
+
+	// Natural biome palette driven smoothly by world coordinates & vertex cues
+	vec3 grass_lush = vec3(0.19, 0.43, 0.14);
+	vec3 grass_warm = vec3(0.30, 0.47, 0.17);
+	vec3 forest_moss = vec3(0.14, 0.29, 0.12);
+	vec3 shore_sand = vec3(0.49, 0.44, 0.32);
+	vec3 shore_wet = vec3(0.28, 0.27, 0.21);
+	vec3 rock_base = vec3(0.36, 0.37, 0.35);
+	vec3 rock_dark = vec3(0.24, 0.26, 0.25);
+
+	vec3 col = mix(grass_lush, grass_warm, clamp(macro_var * 0.65 + (COLOR.g - 0.5) * 0.5, 0.0, 1.0));
+	// Forest floor moss tint where vertex cue R indicates canopy/grove floor
+	col = mix(col, forest_moss, clamp(COLOR.r * 0.85, 0.0, 0.85));
+
+	// Stratified rock on steeper slopes & high alpine ridges (eliminates stretched green cliffs)
+	float rock_slope = smoothstep(0.14, 0.36, slope);
+	float rock_elev = smoothstep(18.0, 34.0, elev) * 0.62;
+	float rock_mask = clamp(max(rock_slope, rock_elev), 0.0, 1.0);
+	float strata = 0.5 + 0.5 * sin(elev * 1.55 + sin(v_world_pos.x * 0.09 + v_world_pos.z * 0.08) * 1.8);
+	vec3 rock_col = mix(rock_dark, rock_base, strata * 0.72 + (det_a.r - 0.5) * 0.4);
+	col = mix(col, rock_col, rock_mask);
+
+	// Shoreline pebble / damp soil banks along lakes & Riverside channel
+	float shore_mask = max(1.0 - smoothstep(-0.65, 0.45, elev), COLOR.b);
+	vec3 bank_col = mix(shore_sand, shore_wet, 1.0 - smoothstep(-0.75, -0.15, elev));
+	col = mix(col, bank_col, clamp(shore_mask * (1.0 - rock_mask * 0.55), 0.0, 0.92));
+
+	ALBEDO = col * mix(0.76, 1.24, grain);
+	ROUGHNESS = mix(0.93, 0.82, rock_mask * 0.5 + (1.0 - smoothstep(-0.65, 0.0, elev)) * 0.5);
+	SPECULAR = mix(0.10, 0.24, rock_mask);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("detail_tex", _make_terrain_detail_tex())
+	return sm
+
+func _build_water_shader_mat() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode cull_disabled;
+
+uniform vec3 shallow_col : source_color = vec3(0.12, 0.48, 0.46);
+uniform vec3 deep_col : source_color = vec3(0.05, 0.23, 0.34);
+uniform vec3 sky_col : source_color = vec3(0.56, 0.78, 0.92);
+uniform float wave_speed : hint_range(0.2, 2.5) = 0.85;
+uniform float day_amount : hint_range(0.0, 1.0) = 1.0;
+
+varying vec3 v_world_pos;
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float w = sin(v_world_pos.x * 0.45 + TIME * wave_speed) * cos(v_world_pos.z * 0.38 - TIME * wave_speed * 0.82) * 0.035;
+	VERTEX.y += w;
+}
+
+void fragment() {
+	float t = TIME * wave_speed;
+	float p1 = sin(v_world_pos.x * 0.65 + v_world_pos.z * 0.42 + t * 1.4);
+	float p2 = cos(v_world_pos.x * 0.48 - v_world_pos.z * 0.72 - t * 1.1);
+	float p3 = sin((v_world_pos.x + v_world_pos.z) * 1.35 + t * 2.1);
+	float rip = (p1 + p2) * 0.35 + p3 * 0.18;
+
+	// Vertex COLOR.r encodes shoreline proximity (0 = center deep, 1 = shore edge)
+	float shore = clamp(COLOR.r, 0.0, 1.0);
+	float fresnel = pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 3.0);
+
+	vec3 water_c = mix(deep_col, shallow_col, shore * 0.85);
+	water_c = mix(water_c, sky_col, clamp(fresnel * 0.62 + max(rip, 0.0) * 0.10, 0.0, 0.68));
+	// Gentle shoreline foam shimmer
+	float foam = smoothstep(0.76, 0.96, shore + sin(v_world_pos.x * 0.9 + v_world_pos.z * 0.9 + t * 1.6) * 0.08);
+	vec3 foam_c = mix(vec3(0.45, 0.54, 0.58), vec3(0.86, 0.93, 0.95), day_amount);
+	ALBEDO = mix(water_c, foam_c, foam * 0.55);
+	ALPHA = mix(0.74, 0.92, clamp(fresnel * 0.7 + (1.0 - shore) * 0.3, 0.0, 1.0));
+	ROUGHNESS = mix(0.11, 0.04, clamp(rip * 0.5 + 0.5, 0.0, 1.0));
+	SPECULAR = 0.65;
+	NORMAL = normalize(NORMAL + vec3(p1 * 0.045, 0.0, p2 * 0.045));
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
 
 func _build_shared_foliage_meshes() -> void:
-	tree_mesh_broad = _build_stylized_tree(false)
-	tree_mesh_tall = _build_stylized_tree(true)
-	shrub_mesh = _build_shrub_mesh()
-
-func _build_stylized_tree(is_tall: bool) -> ArrayMesh:
-	var st_trunk := SurfaceTool.new()
-	st_trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_leaf := SurfaceTool.new()
-	st_leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var trunk_h: float = 5.4 if is_tall else 3.8
-	var trunk_r: float = 0.30 if is_tall else 0.34
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = trunk_r * 0.62
-	cyl.bottom_radius = trunk_r * 1.15
-	cyl.height = trunk_h
-	cyl.radial_segments = 6
-	cyl.rings = 1
-	st_trunk.append_from(cyl, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, trunk_h * 0.5, 0.0)))
-
-	# Layered low-poly foliage crowns for rich silhouette on mobile ES 3.0
-	if is_tall:
-		var cones: Array = [
-			[Vector3(0.0, 4.6, 0.0), 2.55, 4.2],
-			[Vector3(0.0, 6.8, 0.0), 2.05, 3.8],
-			[Vector3(0.0, 8.8, 0.0), 1.38, 3.2]
-		]
-		for spec in cones:
-			var cm := CylinderMesh.new()
-			cm.top_radius = 0.14
-			cm.bottom_radius = float(spec[1])
-			cm.height = float(spec[2])
-			cm.radial_segments = 7
-			cm.rings = 1
-			st_leaf.append_from(cm, 0, Transform3D(Basis.IDENTITY, spec[0] as Vector3))
-	else:
-		var puffs: Array = [
-			[Vector3(0.0, 5.1, 0.0), Vector3(2.8, 2.2, 2.8)],
-			[Vector3(1.3, 4.4, 0.7), Vector3(1.9, 1.5, 1.8)],
-			[Vector3(-1.2, 4.6, -0.8), Vector3(2.0, 1.6, 1.9)],
-			[Vector3(0.3, 6.3, -0.2), Vector3(2.1, 1.5, 2.1)]
-		]
-		for pf in puffs:
-			var sm := SphereMesh.new()
-			sm.radius = 1.0
-			sm.height = 2.0
-			sm.radial_segments = 8
-			sm.rings = 5
-			var sc: Vector3 = pf[1] as Vector3
-			st_leaf.append_from(sm, 0, Transform3D(Basis.IDENTITY.scaled(sc), pf[0] as Vector3))
-
-	var out := ArrayMesh.new()
-	st_trunk.generate_normals()
-	st_trunk.commit(out)
-	out.surface_set_material(0, mat_bark)
-	st_leaf.generate_normals()
-	st_leaf.commit(out)
-	out.surface_set_material(1, mat_foliage_a if is_tall else mat_foliage_b)
-	return out
-
-func _build_shrub_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var sm := SphereMesh.new()
-	sm.radius = 0.72
-	sm.height = 0.95
-	sm.radial_segments = 7
-	sm.rings = 4
-	st.append_from(sm, 0, Transform3D(Basis.IDENTITY.scaled(Vector3(1.15, 0.85, 1.05)), Vector3(0.0, 0.38, 0.0)))
-	st.generate_normals()
-	var out := ArrayMesh.new()
-	st.commit(out)
-	out.surface_set_material(0, mat_foliage_hedge)
-	return out
+	tree_factory = NaturalTreeFactory.new()
+	veg_factory = NaturalVegetationFactory.new(tree_factory.mat_bark_dark)
+	# Keep legacy field references populated with high-detail Phase 9 botanical meshes
+	tree_mesh_broad = tree_factory.get_mesh(NaturalTreeFactory.Species.OAK, 0)
+	tree_mesh_tall = tree_factory.get_mesh(NaturalTreeFactory.Species.PINE, 0)
+	shrub_mesh = veg_factory.bush_mesh
 
 func add_static_box(parent: Node3D, box_name: String, center: Vector3, sz: Vector3, mat: Material, with_collider: bool = true, rot_y: float = 0.0) -> MeshInstance3D:
 	var bm := BoxMesh.new()

@@ -50,6 +50,8 @@ enum RoadClass {
 # Each segment: {id, name, a, b, width, sidewalk_w, road_class, lanes, y_a, y_b,
 #                is_bridge, is_tunnel, has_median, has_guardrail, layer, tunnel_clearance_h}
 var segments: Array[Dictionary] = []
+const SEG_BUCKET_SIZE: float = 64.0
+var _seg_buckets: Dictionary = {} # Vector2i -> Array[Dictionary]
 
 # Each roundabout: {id, name, center, outer_r, inner_r, y}
 var roundabouts: Array[Dictionary] = []
@@ -106,8 +108,34 @@ var _mountain_crest_pts: Array[Vector3] = []
 func _init() -> void:
 	_build_districts()
 	_build_roads()
+	_build_segment_buckets()
 	_build_roundabouts()
 	_build_parking_zones()
+
+func _build_segment_buckets() -> void:
+	_seg_buckets.clear()
+	const PAD: float = 24.0
+	for seg in segments:
+		if bool(seg["is_bridge"]) or bool(seg["is_tunnel"]):
+			continue
+		var a: Vector2 = seg["a"]
+		var b: Vector2 = seg["b"]
+		var hw: float = float(seg["width"]) * 0.5 + float(seg["sidewalk_w"])
+		var pad: float = maxf(PAD, hw + 12.0)
+		var min_x: float = minf(a.x, b.x) - pad
+		var max_x: float = maxf(a.x, b.x) + pad
+		var min_z: float = minf(a.y, b.y) - pad
+		var max_z: float = maxf(a.y, b.y) + pad
+		var bx0: int = int(floor(min_x / SEG_BUCKET_SIZE))
+		var bx1: int = int(floor(max_x / SEG_BUCKET_SIZE))
+		var bz0: int = int(floor(min_z / SEG_BUCKET_SIZE))
+		var bz1: int = int(floor(max_z / SEG_BUCKET_SIZE))
+		for bz in range(bz0, bz1 + 1):
+			for bx in range(bx0, bx1 + 1):
+				var key := Vector2i(bx, bz)
+				if not _seg_buckets.has(key):
+					_seg_buckets[key] = []
+				(_seg_buckets[key] as Array).append(seg)
 
 func set_reference_elevation(y: float) -> void:
 	_reference_y = y
@@ -278,12 +306,24 @@ func _add_chain_3d(prefix: String, road_name: String, pts: Array[Vector3], width
 			has_guardrail or is_bridge
 		)
 
-func _road_grade_y(p: Vector2, road_class: int) -> float:
-	# Smooth elevation profile for mountain & countryside roads; city core stays crisp y = 0
+func _road_grade_y(p: Vector2, _road_class: int) -> float:
+	# Smooth elevation profile guaranteed single-valued across ALL road classes so intersecting
+	# roads never create vertical step discontinuities.
 	if p.x <= 1408.0 and p.y <= 1280.0:
 		return 0.0
-	if road_class == RoadClass.HIGHWAY and p.x >= 1408.0:
-		return clampf((p.x - 1408.0) / 560.0, 0.0, 1.0) * 6.0
+	# Northview Boulevard East runs flat along the northern perimeter into Hwy 100 East Crest (y=0)
+	if absf(p.y - 48.0) < 0.5:
+		return 0.0
+	# Exact junction anchors matching explicit 3D mountain/perimeter chains
+	if absf(p.x - 1680.0) < 0.5 and absf(p.y - 1408.0) < 0.5:
+		return 6.2
+	if absf(p.x - 1968.0) < 0.5:
+		if absf(p.y - 1408.0) < 0.5:
+			return 6.5
+		if absf(p.y - 1664.0) < 0.5:
+			return 2.5
+		if absf(p.y - 1968.0) < 0.5:
+			return 0.0
 	return _compute_base_hill_height(p.x, p.y) * 0.45
 
 func _build_roads() -> void:
@@ -621,22 +661,106 @@ func is_in_botanical_lake(x: float, z: float) -> bool:
 	var dz: float = (z - BOTANICAL_LAKE_CENTER.y) / BOTANICAL_LAKE_RZ
 	return (dx * dx + dz * dz) <= 1.0
 
+func distance_to_water_edge(x: float, z: float) -> float:
+	var best: float = 9999.0
+	# Riverside channel edge distance
+	if z >= 230.0 and z <= 558.0:
+		var dz_ch: float = maxf(maxf(248.0 - z, z - 540.0), 0.0)
+		var dx_ch: float = absf(x - river_center_x(z)) - river_half_width(z)
+		var d_ch: float = sqrt(maxf(dx_ch, 0.0) * maxf(dx_ch, 0.0) + dz_ch * dz_ch)
+		if dx_ch < 0.0 and dz_ch <= 0.0:
+			d_ch = dx_ch
+		best = minf(best, d_ch)
+	# Central Park lake ellipse approximate signed distance
+	var ldx: float = (x - PARK_LAKE_CENTER.x) / PARK_LAKE_RX
+	var ldz: float = (z - PARK_LAKE_CENTER.y) / PARK_LAKE_RZ
+	var lr: float = sqrt(ldx * ldx + ldz * ldz)
+	best = minf(best, (lr - 1.0) * minf(PARK_LAKE_RX, PARK_LAKE_RZ))
+	# Botanical Park lake ellipse approximate signed distance
+	var bdx: float = (x - BOTANICAL_LAKE_CENTER.x) / BOTANICAL_LAKE_RX
+	var bdz: float = (z - BOTANICAL_LAKE_CENTER.y) / BOTANICAL_LAKE_RZ
+	var br: float = sqrt(bdx * bdx + bdz * bdz)
+	best = minf(best, (br - 1.0) * minf(BOTANICAL_LAKE_RX, BOTANICAL_LAKE_RZ))
+	return best
+
+func sample_biome_info(x: float, z: float) -> Dictionary:
+	## Continuous world-space biome fields with zero square sector borders.
+	var elev: float = sample_terrain_height(x, z)
+	var n: Vector3 = sample_terrain_normal(x, z, 3.0)
+	var slope: float = clampf(1.0 - n.y, 0.0, 1.0)
+	var moisture: float = NaturalNoise.warped_fbm_2d(x * 0.0024 + 3.1, z * 0.0024 - 1.7, 0.55, 3, 211)
+	var grove_n: float = NaturalNoise.warped_fbm_2d(x * 0.0046 - 4.2, z * 0.0046 + 2.3, 0.65, 3, 509)
+	var rock_n: float = NaturalNoise.fbm_2d(x * 0.0082 + 7.5, z * 0.0082 - 3.9, 3, 811)
+	var water_d: float = distance_to_water_edge(x, z)
+	var near_water: float = clampf(1.0 - water_d / 28.0, 0.0, 1.0)
+	var is_park: bool = PARK_RECT.has_point(Vector2(x, z)) or BOTANICAL_PARK_RECT.has_point(Vector2(x, z)) or MEADOW_PARK_RECT.has_point(Vector2(x, z))
+	var mtn_t: float = clampf((x - 1340.0) / 360.0, 0.0, 1.0)
+	var country_t: float = clampf((z - 1180.0) / 340.0, 0.0, 1.0)
+	var rockiness: float = clampf((slope - 0.14) * 3.8 + clampf((elev - 16.0) / 22.0, 0.0, 0.72) + (rock_n - 0.48) * 0.45, 0.0, 1.0)
+	var forest_base: float = lerpf(0.32, 0.78, maxf(country_t * 0.85, mtn_t))
+	if is_park:
+		forest_base = maxf(forest_base, 0.64)
+	var forest_density: float = clampf(forest_base * (0.45 + 0.95 * grove_n) * (1.0 - rockiness * 0.65), 0.0, 1.0)
+	var meadow_factor: float = clampf((1.0 - forest_density * 0.85) * (1.0 - rockiness * 0.9) * (0.55 + 0.45 * moisture), 0.0, 1.0)
+	return {
+		"elevation": elev,
+		"slope": slope,
+		"moisture": clampf(moisture + near_water * 0.35, 0.0, 1.0),
+		"forest_density": forest_density,
+		"rockiness": rockiness,
+		"meadow_factor": meadow_factor,
+		"near_water": near_water,
+		"water_dist": water_d,
+		"is_park": is_park,
+		"mountain_t": mtn_t,
+		"country_t": country_t
+	}
+
+func sample_terrain_normal(x: float, z: float, eps: float = 2.0) -> Vector3:
+	## World-space analytic central-difference normal eliminates sector edge lighting seams.
+	var h_l: float = sample_terrain_height(x - eps, z)
+	var h_r: float = sample_terrain_height(x + eps, z)
+	var h_d: float = sample_terrain_height(x, z - eps)
+	var h_u: float = sample_terrain_height(x, z + eps)
+	return Vector3(h_l - h_r, 2.0 * eps, h_d - h_u).normalized()
+
 func _compute_base_hill_height(x: float, z: float) -> float:
 	var h: float = 0.0
-	# Preserve exact Greenview gentle hillside in (0, 1)
+
+	# Preserve Greenview gentle hillside in (0, 1) with softer organic rolling detail
 	var gv_hill: float = clampf((z - 280.0) / 160.0, 0.0, 1.0) * clampf((190.0 - x) / 150.0, 0.0, 1.0)
-	h += gv_hill * (sin(x * 0.025) * cos(z * 0.025) * 1.4 + 1.2)
+	var gv_noise: float = NaturalNoise.fbm_2d(x * 0.0085 + 2.1, z * 0.0085 - 1.3, 3, 107)
+	h += gv_hill * (gv_noise * 2.8 + sin(x * 0.022) * cos(z * 0.022) * 0.55)
 
-	# Rolling green countryside hills south of z = 1240
-	if z > 1220.0:
-		var ct: float = clampf((z - 1220.0) / 360.0, 0.0, 1.0)
-		h += ct * (sin(x * 0.0085 + 0.5) * cos(z * 0.0092 - 0.3) * 5.2 + 3.2)
+	# Subtle natural ground swell across park & meadow zones (keeps urban core flat)
+	if x > 500.0 or z > 520.0:
+		var swell_mask: float = clampf(maxf((x - 500.0) / 220.0, (z - 520.0) / 220.0), 0.0, 1.0)
+		var park_swell: float = NaturalNoise.fbm_2d(x * 0.0042 - 3.7, z * 0.0042 + 4.9, 3, 313)
+		h += swell_mask * (park_swell - 0.42) * 1.9
 
-	# Eastern Mountain Massif (x > 1440, rises smoothly to +34 m)
-	if x > 1420.0:
-		var mt: float = clampf((x - 1420.0) / 360.0, 0.0, 1.0)
-		var peak_fade: float = clampf(1.0 - absf(z - 980.0) / 960.0, 0.25, 1.0)
-		h += mt * mt * peak_fade * (24.0 + sin(x * 0.011) * cos(z * 0.010) * 9.5)
+	# Rolling green countryside hills & shallow natural valleys south of z = 1180
+	if z > 1180.0:
+		var ct: float = clampf((z - 1180.0) / 360.0, 0.0, 1.0)
+		ct = ct * ct * (3.0 - 2.0 * ct)
+		var macro_hill: float = NaturalNoise.warped_fbm_2d(x * 0.0018 + 1.4, z * 0.0019 - 2.6, 0.55, 4, 419)
+		var valley_carve: float = NaturalNoise.fbm_2d(x * 0.0038 - 6.1, z * 0.0036 + 1.9, 3, 617)
+		var roll_h: float = (macro_hill * 13.5 - 2.4) + (valley_carve - 0.5) * 4.2
+		# Gentle scenic valley pass running around x = 640..896 for panoramic views
+		var pass_t: float = exp(-pow((x - 760.0) / 240.0, 2.0))
+		roll_h *= lerpf(1.0, 0.52, pass_t)
+		h += ct * roll_h
+
+	# Eastern Mountain Massif (x > 1360): foothills -> ridged alpine crests & scenic valleys
+	if x > 1360.0:
+		var mt: float = clampf((x - 1360.0) / 380.0, 0.0, 1.0)
+		var mt_s: float = mt * mt * (3.0 - 2.0 * mt)
+		var peak_fade: float = clampf(1.0 - absf(z - 980.0) / 1040.0, 0.30, 1.0)
+		var ridge: float = NaturalNoise.ridged_2d(x * 0.0024 + 5.2, z * 0.0023 - 1.8, 4, 727)
+		var foothill: float = NaturalNoise.warped_fbm_2d(x * 0.0035 - 2.3, z * 0.0032 + 3.1, 0.45, 3, 829)
+		var detail: float = NaturalNoise.signed_2d(x * 0.011, z * 0.011, 941) * 1.4
+		# Natural alpine height: 22..44 m ridged massif fading gently north/south
+		var mtn_h: float = (14.0 + foothill * 16.0 + ridge * 22.0) * peak_fade + detail * mt_s
+		h += mt_s * mtn_h
 
 	# Ridge hill directly OVER Midtown East Tunnel (x = 1052..1244, z = 384)
 	# Peaks at 9.6 m: safely covers tunnel roof (7.65 m) AND stays below Ridge Crest Overpass deck (10.4 m)!
@@ -645,27 +769,33 @@ func _compute_base_hill_height(x: float, z: float) -> float:
 	var tr2: float = tdx * tdx + tdz * tdz
 	if tr2 < 1.0:
 		var tw: float = 1.0 - tr2
-		h = maxf(h, tw * tw * 9.6)
+		var mid_noise: float = NaturalNoise.signed_2d(x * 0.02, z * 0.02, 1103) * 0.45
+		var ridge_mid: float = clampf(tw * tw * 9.6 + mid_noise * tw, 0.0, 9.75)
+		h = maxf(h, ridge_mid)
+		# Guarantee clearance beneath Ridge Crest Overpass deck (x=1152, z=320..448, y=10.4 m)
+		if absf(x - 1152.0) < 18.0 and z >= 320.0 and z <= 448.0:
+			h = minf(h, 9.65)
 
 	# High mountain cap directly OVER Summit Ridge Tunnel interior (z = 928..1088),
 	# leaving both portals at z=896 and z=1120 cleanly open!
-	var sdx: float = (x - SUMMIT_TUNNEL_X) / 82.0
+	var sdx: float = (x - SUMMIT_TUNNEL_X) / 86.0
 	var sdz: float = (z - 1008.0) / 102.0
 	var sr2: float = sdx * sdx + sdz * sdz
 	if sr2 < 1.0:
 		var sw: float = 1.0 - sr2
-		var ridge_y: float = lerpf(SUMMIT_TUNNEL_Y + 0.2, SUMMIT_TUNNEL_Y + 19.5, sw * sw)
+		var cap_n: float = NaturalNoise.ridged_2d(x * 0.012, z * 0.012, 3, 1217) * 4.5
+		var ridge_y: float = lerpf(SUMMIT_TUNNEL_Y + 0.2, SUMMIT_TUNNEL_Y + 20.5 + cap_n, sw * sw)
 		h = maxf(h, ridge_y)
 
 	# Clean portal approach cuts just outside Summit Ridge Tunnel N/S portals so entrances never clip terrain
 	var ap_dx: float = absf(x - SUMMIT_TUNNEL_X)
-	if ap_dx < 16.0:
-		var ap_wx: float = 1.0 - clampf((ap_dx - 9.0) / 7.0, 0.0, 1.0)
+	if ap_dx < 18.0:
+		var ap_wx: float = 1.0 - clampf((ap_dx - 9.5) / 8.5, 0.0, 1.0)
 		var d_n: float = absf(z - (SUMMIT_TUNNEL_Z0 - 4.0))
 		var d_s: float = absf(z - (SUMMIT_TUNNEL_Z1 + 4.0))
 		var ap_wz: float = maxf(
-			1.0 - clampf((d_n - 10.0) / 18.0, 0.0, 1.0),
-			1.0 - clampf((d_s - 10.0) / 18.0, 0.0, 1.0)
+			1.0 - clampf((d_n - 11.0) / 19.0, 0.0, 1.0),
+			1.0 - clampf((d_s - 11.0) / 19.0, 0.0, 1.0)
 		)
 		var ap_w: float = ap_wx * ap_wz
 		if ap_w > 0.001:
@@ -674,15 +804,17 @@ func _compute_base_hill_height(x: float, z: float) -> float:
 	# Carve dramatic East Valley ravine under East Valley Highway Bridge (x = 1280..1396, z = 224)
 	var edx: float = absf(x - 1336.0)
 	var edz: float = absf(z - 224.0)
-	if edx < 68.0 and edz < 52.0:
-		var ew: float = (1.0 - clampf((edx - 32.0) / 36.0, 0.0, 1.0)) * (1.0 - clampf((edz - 22.0) / 30.0, 0.0, 1.0))
-		h = lerpf(h, -2.2, ew)
+	if edx < 74.0 and edz < 58.0:
+		var ew: float = (1.0 - clampf((edx - 34.0) / 40.0, 0.0, 1.0)) * (1.0 - clampf((edz - 24.0) / 34.0, 0.0, 1.0))
+		ew = ew * ew * (3.0 - 2.0 * ew)
+		h = lerpf(h, -2.4, ew)
 
-	# Carve outer world natural mountain rim beyond [0..2048]
+	# Natural sculpted outer mountain rim beyond [0..2048] (zero harsh artificial edge drop)
 	var edge_d: float = maxf(maxf(-x, x - WORLD_SIZE), maxf(-z, z - WORLD_SIZE))
 	if edge_d > 0.0:
-		var out_t: float = clampf(edge_d / 200.0, 0.0, 1.0)
-		h += out_t * out_t * (28.0 + sin(x * 0.008) * cos(z * 0.007) * 14.0)
+		var out_t: float = clampf(edge_d / 220.0, 0.0, 1.0)
+		var rim_ridge: float = NaturalNoise.ridged_2d(x * 0.0028 + 9.4, z * 0.0028 - 4.1, 3, 1361)
+		h += out_t * out_t * (24.0 + rim_ridge * 38.0)
 
 	return h
 
@@ -727,9 +859,9 @@ func sample_terrain_height(x: float, z: float) -> float:
 	var best_w: float = 0.0
 	var target_y: float = h
 	var p := Vector2(x, z)
-	for seg in segments:
-		if bool(seg["is_bridge"]) or bool(seg["is_tunnel"]):
-			continue
+	var bkey := Vector2i(int(floor(x / SEG_BUCKET_SIZE)), int(floor(z / SEG_BUCKET_SIZE)))
+	var bucket: Array = _seg_buckets.get(bkey, []) as Array
+	for seg in bucket:
 		var a: Vector2 = seg["a"]
 		var b: Vector2 = seg["b"]
 		var ab: Vector2 = b - a

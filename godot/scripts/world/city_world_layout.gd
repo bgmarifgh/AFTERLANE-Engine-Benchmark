@@ -30,6 +30,8 @@ func is_point_blocked(pos: Vector2, radius: float = 0.45, extra_colliders: Array
 				return true
 		var circles: Array[Dictionary] = city_streamer.get_nearby_circle_colliders(pos.x, pos.y, radius + 8.0)
 		for item in circles:
+			if not _box_overlaps_elevation(item, ref_y):
+				continue
 			var min_d: float = radius + float(item["r"])
 			if pos.distance_squared_to(Vector2(float(item["x"]), float(item["z"]))) < min_d * min_d:
 				return true
@@ -107,8 +109,10 @@ func resolve_vehicle_collision(pos: Vector2, yaw: float, vel_xz: Vector2, extra_
 						v *= 0.85
 					hit = true
 
-			# Roundabout center island, fountains, streetlights, trunks
+			# Roundabout center island, fountains, streetlights, trunks, boulders (elevation-scoped)
 			for item in circles:
+				if not _box_overlaps_elevation(item, ref_y):
+					continue
 				var ir: float = float(item["r"])
 				var min_d: float = probe_r + ir
 				var ox: float = pt.x - float(item["x"])

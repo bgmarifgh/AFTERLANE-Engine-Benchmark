@@ -113,13 +113,13 @@ func _setup_environment_and_sun() -> void:
 	_env.ambient_light_energy = 0.78
 	_env.fog_enabled = true
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	_env.fog_density = 0.00072
-	_env.fog_light_color = Color(0.76, 0.87, 0.94)
+	_env.fog_density = 0.00058
+	_env.fog_light_color = Color(0.75, 0.87, 0.95)
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	_env.adjustment_enabled = true
-	_env.adjustment_contrast = 1.08
-	_env.adjustment_saturation = 1.12
-	_env.adjustment_brightness = 1.04
+	_env.adjustment_contrast = 1.07
+	_env.adjustment_saturation = 1.10
+	_env.adjustment_brightness = 1.03
 	_env.glow_enabled = false
 
 	var world_env := WorldEnvironment.new()
@@ -130,27 +130,99 @@ func _setup_environment_and_sun() -> void:
 	_sun = DirectionalLight3D.new()
 	_sun.name = "CitySun"
 	_sun.shadow_enabled = true
-	_sun.shadow_bias = 0.05
-	_sun.shadow_normal_bias = 1.6
+	_sun.shadow_bias = 0.045
+	_sun.shadow_normal_bias = 1.4
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	_sun.directional_shadow_max_distance = 58.0
 	_sun.directional_shadow_pancake_size = 20.0
 	add_child(_sun)
 
 func _build_green_horizon_skirt() -> void:
-	# Expansive low-cost green countryside apron framing the entire 2,048 m x 2,048 m world
+	# Continuous low-cost valley apron + sculpted 360° distant mountain range framing the 2 km world
+	# (eliminates abrupt square sector borders and visible flat void edges from high mountain roads)
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(4600.0, 4600.0)
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.18, 0.39, 0.16)
-	m.roughness = 0.95
+	plane.size = Vector2(6200.0, 6200.0)
+	var m_floor := StandardMaterial3D.new()
+	m_floor.albedo_color = Color(0.16, 0.34, 0.14)
+	m_floor.roughness = 0.96
 	var mi := MeshInstance3D.new()
 	mi.name = "CountrysideHorizonSkirt"
 	mi.mesh = plane
-	mi.material_override = m
-	mi.position = Vector3(1024.0, -3.6, 1024.0)
+	mi.material_override = m_floor
+	mi.position = Vector3(1024.0, -4.2, 1024.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+
+	# Sculpted outer alpine mountain ring (strictly outside all 4 corners: sqrt(1024^2+1024^2)=1448 m)
+	var center := Vector2(1024.0, 1024.0)
+	var inner_r: float = 1510.0
+	var mid_r: float = 2040.0
+	var outer_r: float = 2720.0
+	var segs: int = 72
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var ring_radii: Array[float] = [inner_r, mid_r, outer_r]
+	var ring_pts: Array = []
+	var ring_cols: Array = []
+	for ri in range(ring_radii.size()):
+		var rad: float = ring_radii[ri]
+		var pts: Array[Vector3] = []
+		var cols: Array[Color] = []
+		for si in range(segs + 1):
+			var ang: float = (float(si % segs) / float(segs)) * TAU
+			var wx: float = center.x + cos(ang) * rad
+			var wz: float = center.y + sin(ang) * rad
+			var h: float = -3.8
+			if ri == 1:
+				var n1: float = NaturalNoise.ridged_2d(wx * 0.0014 + 2.3, wz * 0.0014 - 1.9, 3, 2101)
+				var n2: float = NaturalNoise.fbm_2d(wx * 0.0022 - 4.1, wz * 0.0022 + 3.2, 3, 2203)
+				var east_boost: float = 1.45 if cos(ang) > 0.15 else 1.0
+				h = (36.0 + n1 * 92.0 + n2 * 44.0) * east_boost
+			elif ri == 2:
+				var n3: float = NaturalNoise.ridged_2d(wx * 0.0011 - 5.4, wz * 0.0011 + 6.1, 4, 2309)
+				var east_b2: float = 1.38 if cos(ang) > 0.1 else 1.0
+				h = (88.0 + n3 * 168.0) * east_b2
+			pts.append(Vector3(wx, h, wz))
+			var col: Color
+			if h < 18.0:
+				col = Color(0.16, 0.34, 0.15)
+			elif h < 72.0:
+				col = Color(0.16, 0.34, 0.15).lerp(Color(0.32, 0.36, 0.34), clampf((h - 18.0) / 54.0, 0.0, 1.0))
+			else:
+				col = Color(0.32, 0.36, 0.34).lerp(Color(0.56, 0.62, 0.68), clampf((h - 72.0) / 145.0, 0.0, 0.85))
+			cols.append(col)
+		ring_pts.append(pts)
+		ring_cols.append(cols)
+
+	for ri in range(ring_radii.size() - 1):
+		var r0: Array = ring_pts[ri] as Array
+		var r1: Array = ring_pts[ri + 1] as Array
+		var c0: Array = ring_cols[ri] as Array
+		var c1: Array = ring_cols[ri + 1] as Array
+		for si in range(segs):
+			var p00: Vector3 = r0[si] as Vector3
+			var p10: Vector3 = r0[si + 1] as Vector3
+			var p11: Vector3 = r1[si + 1] as Vector3
+			var p01: Vector3 = r1[si] as Vector3
+			st.set_color(c0[si] as Color); st.add_vertex(p00)
+			st.set_color(c0[si + 1] as Color); st.add_vertex(p10)
+			st.set_color(c1[si + 1] as Color); st.add_vertex(p11)
+			st.set_color(c0[si] as Color); st.add_vertex(p00)
+			st.set_color(c1[si + 1] as Color); st.add_vertex(p11)
+			st.set_color(c1[si] as Color); st.add_vertex(p01)
+
+	st.generate_normals()
+	var m_mtn := StandardMaterial3D.new()
+	m_mtn.vertex_color_use_as_albedo = true
+	m_mtn.roughness = 0.94
+	m_mtn.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mtn_mi := MeshInstance3D.new()
+	mtn_mi.name = "HorizonMountainRange"
+	mtn_mi.mesh = st.commit()
+	mtn_mi.material_override = m_mtn
+	mtn_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mtn_mi)
 
 func _setup_weather() -> void:
 	_weather = WeatherController.new()
@@ -205,7 +277,7 @@ func _setup_camera() -> void:
 	_camera = Camera3D.new()
 	_camera.name = "RacingCamera"
 	_camera.near = 0.2
-	_camera.far = 950.0
+	_camera.far = 1150.0
 	_camera.fov = 64.0
 	_camera.current = true
 	add_child(_camera)
@@ -387,7 +459,9 @@ func _apply_quality_preset(idx: int, notify: bool) -> void:
 	var fx_on: bool = (_quality_idx != 0)
 	if _sun != null:
 		_sun.shadow_enabled = (_quality_idx != 0)
-		_sun.directional_shadow_max_distance = 44.0 if _quality_idx == 1 else 68.0
+		_sun.directional_shadow_max_distance = 48.0 if _quality_idx == 1 else 74.0
+	if _camera != null:
+		_camera.far = 780.0 if _quality_idx == 0 else (1150.0 if _quality_idx == 1 else 1650.0)
 	if _reflection_probe != null:
 		_reflection_probe.visible = (_quality_idx != 0)
 		_reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
@@ -436,10 +510,10 @@ func _apply_day_night(progress: float, force: bool = false) -> void:
 
 	if _env != null:
 		var amb_mul: float = _weather.ambient_mul if _weather != null else 1.0
-		_env.ambient_light_color = Color(0.18, 0.24, 0.34).lerp(Color(0.64, 0.74, 0.82), _day_factor)
-		_env.ambient_light_energy = lerpf(0.30, 0.78, _day_factor) * amb_mul
+		_env.ambient_light_color = Color(0.16, 0.22, 0.34).lerp(Color(0.62, 0.74, 0.84), _day_factor)
+		_env.ambient_light_energy = lerpf(0.28, 0.76, _day_factor) * amb_mul
 		_env.fog_light_color = _sky_mat.sky_horizon_color if _sky_mat != null else Color(0.74, 0.86, 0.94)
-		_env.fog_density = lerpf(0.00068, 0.0056, fog_now)
+		_env.fog_density = lerpf(0.00056, 0.0048, fog_now)
 
 	if _city_assets != null:
 		_city_assets.apply_day_factor(_day_factor)
@@ -504,6 +578,8 @@ func _physics_process(delta: float) -> void:
 	var zone_name: String = _road_net.get_road_or_district_name(car_xz)
 	if _weather != null:
 		_weather.step(delta, car_pos, zone_name, true, _day_factor, _twilight_w)
+		if _city_assets != null:
+			_city_assets.apply_wind(_weather.wind_strength, _weather.wind_dir)
 		if _vehicle.presentation != null:
 			_vehicle.presentation.apply_weather(_weather.wetness, _weather.rain_intensity)
 		_apply_day_night(_day_progress, false)
